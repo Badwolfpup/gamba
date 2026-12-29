@@ -4,7 +4,9 @@
 
 Works out Sweden's football pools, Stryktipset and Europatipset: how likely each match outcome is, which systems can be
 built from that, and what they are expected to pay. A Windows program and an Android app that keep each other up to date.
-The app itself is in Swedish.
+
+It only works with these two games, which are run by Svenska Spel, Sweden's state-owned betting company. The app is in
+Swedish and mainly of use to people who play in Sweden.
 
 **[Download for Windows](https://github.com/Badwolfpup/gamba/releases/latest/download/Gamba-win-Setup.exe)** ·
 **[Download for Android](https://github.com/Badwolfpup/gamba/releases/latest/download/Gamba.apk)**

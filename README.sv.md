@@ -5,6 +5,9 @@
 Räknar på Stryktipset och Europatipset: hur troliga matcherna är, vilka system det går att bygga av dem och vad
 systemen beräknas ge. Ett program för Windows och en app för Android som håller varandra uppdaterade.
 
+Den fungerar bara för de här två spelen, som drivs av Svenska Spel. Appen är på svenska och är mest till nytta för den som
+spelar i Sverige.
+
 **[Hämta för Windows](https://github.com/Badwolfpup/gamba/releases/latest/download/Gamba-win-Setup.exe)** ·
 **[Hämta för Android](https://github.com/Badwolfpup/gamba/releases/latest/download/Gamba.apk)**
 
