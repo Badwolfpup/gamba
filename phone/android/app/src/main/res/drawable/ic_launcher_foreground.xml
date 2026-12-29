@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo, desktop/ikon.svg, inside the circle no phone cuts off. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="18.8" android:translateY="18.8" android:scaleX="1.1" android:scaleY="1.1">
+        <path android:pathData="M44.02,19.98A17,17 0 1,0 49,32H34" android:strokeWidth="7.5" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="15" android:startY="49" android:endX="49" android:endY="15" android:startColor="#FF3B82F6" android:endColor="#FF4ADE80" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

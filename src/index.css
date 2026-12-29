@@ -1,0 +1,148 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* Theme tokens (read through theme.ts). Dark is the default; the nav's button sets data-theme. */
+:root {
+  color-scheme: dark;
+  --g-bg: #0e1116; --g-surface: #161b22; --g-inset: #0e1116; --g-line: #222a35; --g-line-strong: #3a4656;
+  --g-text: #e6e9ee; --g-muted: #9aa4b2; --g-faint: #5d6875;
+  --g-accent: #6ea8ff; --g-accent-bg: #1b2636; --g-on-accent: #0e1116;
+  --g-sign: #2b5fb0; --g-sign-off: #1b222c;
+  --g-amber: #f0b429; --g-amber-tint: rgba(240, 180, 41, 0.10);
+  --g-good: #4cc38a; --g-bad: #ff8f8f; --g-bad-tint: rgba(255, 143, 143, 0.18);
+  --g-heat-low: #1b222c; --g-heat-low-fg: #9aa4b2;
+  --g-heat-7: #1f3350; --g-heat-7-fg: #c9d6ea;
+  --g-heat-8: #27497a; --g-heat-8-fg: #e6eefb;
+  --g-heat-9: #3a6fb8; --g-heat-9-fg: #ffffff;
+  --g-heat-paid: #9cc3ff; --g-heat-paid-fg: #0e1116;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --g-bg: #f3f5f8; --g-surface: #ffffff; --g-inset: #eef1f5; --g-line: #dde2ea; --g-line-strong: #b4bdca;
+  --g-text: #1a202a; --g-muted: #556072; --g-faint: #9aa4b2;
+  --g-accent: #1d63cf; --g-accent-bg: #e2edfd; --g-on-accent: #ffffff;
+  --g-sign: #2b5fb0; --g-sign-off: #e6eaf0;
+  --g-amber: #8f5f00; --g-amber-tint: rgba(210, 150, 0, 0.14);
+  --g-good: #17784a; --g-bad: #c2362b; --g-bad-tint: rgba(194, 54, 43, 0.13);
+  --g-heat-low: #e8ecf1; --g-heat-low-fg: #556072;
+  --g-heat-7: #cfe0f7; --g-heat-7-fg: #1a202a;
+  --g-heat-8: #a4c5f0; --g-heat-8-fg: #1a202a;
+  --g-heat-9: #4f86d6; --g-heat-9-fg: #ffffff;
+  --g-heat-paid: #1b4a95; --g-heat-paid-fg: #ffffff;
+}
+
+body {
+  font-family: 'Inter Variable', system-ui, 'Segoe UI', sans-serif;
+  background: var(--g-bg);
+  color: var(--g-text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* The custom-system editor's bottom panel keeps one height on a wide screen (2026-12-12, user request:
+   on 2560 px the dialog is centred and grew and shrank with every click). Each part that comes and goes
+   has a slot sized for its largest content, so the text that is always there never moves. On smaller
+   screens the dialog scrolls and the slots take only what they hold. */
+@media (min-width: 2200px) {
+  .pk-msg { min-height: 20px; }                 /* Optimera's message */
+  .pk-groups { min-height: 112px; }             /* three condition groups (the most a system has) */
+  .pk-line { min-height: 22px; }                /* the guarantee line, also when there is none */
+  .pk-stats-u { min-height: 96px; }             /* U: rows, guarantee, payout, note */
+  .pk-stats-p { min-height: 210px; }            /* P: rows, payout, note, then the removed rows' block */
+  .pk-trim { min-height: 112px; }               /* P: removed rows with the window slider, or Ångra */
+  .pk-err { min-height: 20px; }                 /* a save error */
+}
+
+button, input, select { font-family: inherit; }
+body:has(.g-dim) { overflow: hidden; }
+.g-bar { position: sticky; top: -20px; z-index: 3; background: var(--g-surface); margin: 0 -20px; padding: 8px 20px; border-bottom: 1px solid var(--g-line); }
+:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+
+/* The phone's own bars: Capacitor names their height where the web view does not. */
+:root { --g-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); --g-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); }
+
+/* --- The shell: tabs in the computer's title bar (Windows' three buttons to the right), a bar at the bottom of the phone --- */
+.g-top { position: sticky; top: 0; z-index: 20; height: 42px; display: flex; align-items: center; gap: 4px; padding: 0 calc(100vw - env(titlebar-area-width, 100vw) + 16px) 0 16px;
+  background: var(--g-bg); border-bottom: 1px solid var(--g-line); -webkit-app-region: drag; }
+.g-drag { flex: 1; align-self: stretch; }
+.g-tab { -webkit-app-region: no-drag; height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--g-muted); font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.g-tab:hover { color: var(--g-text); }
+.g-tab[aria-current] { background: var(--g-accent-bg); color: var(--g-text); }
+.g-update { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 28px; background: var(--g-accent-bg); font-size: 14px; }
+.g-rule { display: grid; grid-template-columns: 180px 1fr; gap: 4px 20px; padding: 10px 0; border-top: 1px solid var(--g-line); }
+.g-scan { position: fixed; inset: 0; z-index: 60; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; background: var(--g-bg);
+  padding: calc(var(--g-safe-top) + 16px) 16px calc(var(--g-safe-bottom) + 16px); }
+.g-bottom { display: none; }
+
+/* --- Phone width (useNarrow in device.ts draws the same line) --- */
+@media (max-width: 720px) {
+  .g-main { padding: var(--g-safe-top) env(safe-area-inset-right) calc(58px + var(--g-safe-bottom)) env(safe-area-inset-left); }
+  .g-main .g-page { padding-top: 14px !important; padding-bottom: 24px !important; }
+  .g-main h1 { font-size: 26px !important; }
+  .g-main button:not(.g-sign):not(.g-tab) { min-height: 38px; }
+  .g-update { padding: calc(var(--g-safe-top) + 10px) 14px 10px; }
+  .g-update + .g-main { padding-top: 0; }
+  .g-bottom { position: fixed; inset: auto 0 0 0; z-index: 20; display: flex; background: var(--g-surface); border-top: 1px solid var(--g-line); padding-bottom: var(--g-safe-bottom); }
+  .g-bottom button { flex: 1; height: 57px; border: 0; background: none; color: var(--g-muted); font-weight: 600; font-size: 13px; box-shadow: none; }
+  .g-bottom button[aria-current] { color: var(--g-accent); box-shadow: inset 0 3px 0 var(--g-accent); }
+  .g-rule { grid-template-columns: 1fr; }
+
+  .g-tiles { gap: 8px !important; }
+  .g-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* the match stays in sight while the systems are scrolled sideways */
+  .g-live td:nth-child(2):not([colspan]), .g-live th:nth-child(2) { position: sticky; left: -16px; z-index: 1; background: var(--g-surface); }
+  .g-live td { white-space: normal !important; }
+  .g-live td + td + td { min-width: 84px; }
+
+  /* a dialog is a page of its own */
+  .g-dim { padding: var(--g-safe-top) 0 0 !important; align-items: stretch !important; background: var(--g-bg) !important; }
+  .g-dialog { max-height: none !important; border: 0 !important; border-radius: 0 !important; padding: 14px 12px calc(var(--g-safe-bottom) + 14px) !important; background: var(--g-bg) !important; }
+  .g-head { position: sticky; top: -14px; z-index: 4; display: flex; align-items: center; gap: 10px; height: 52px; flex-shrink: 0; box-sizing: border-box; margin: -14px -12px 0; padding: 0 12px; background: var(--g-bg); }
+  .g-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px !important; }
+  .g-bar { top: 38px; background: var(--g-bg); margin: -14px -12px 0; padding: 8px 12px; }
+  .g-bar label > span, .g-name > span { display: none; }
+  .g-name { order: 1; font-size: 14px; white-space: nowrap; }
+  .g-count { order: 2; flex: 1 1 100px; text-align: right; line-height: 1.35; }
+  .g-dialog input:not([type=checkbox]):not([type=range]), .g-dialog select { min-height: 40px; font-size: 16px !important; }
+
+  /* a table of matches is a list of cards: number, teams, then the rest under them */
+  .g-cards, .g-cards tbody { display: block; }
+  .g-cards thead { display: none; }
+  .g-cards tr { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--g-line); }
+  .g-cards td { padding: 0 !important; border: 0 !important; white-space: normal !important; font-size: 13px; text-align: left !important; }
+  .g-cards td[data-l] { font-size: 12px; }
+  .g-cards td[data-l]::before { content: attr(data-l) ' '; }
+  .g-cards td:nth-child(1) { grid-area: 1 / 1; align-self: start; }
+  .g-cards td:nth-child(2) { grid-area: 1 / 2; }
+  /* the week: signs to the right, kickoff or score, then folket and the model */
+  .g-matches td:nth-child(3) { grid-area: 2 / 2; }
+  .g-matches td:nth-child(4) { grid-area: 1 / 3 / 3 / 4; }
+  .g-matches td:nth-child(5) { grid-area: 3 / 2 / 4 / 4; }
+  .g-matches td:nth-child(6) { grid-area: 3 / 2 / 4 / 4; justify-self: end; }
+  .g-matches td:nth-child(7) { grid-area: 2 / 2; justify-self: end; }
+  /* the editor, laid out as the week: what the match is to the left, the signs to the right and how they are played under them */
+  .g-pick tr { grid-template-columns: 20px minmax(0, 1fr) 158px; grid-template-rows: auto auto auto 1fr; gap: 2px 6px; }
+  .g-pick tr, .g-next tr { padding: 10px 0; }
+  .g-pick .g-league { display: block; margin: 0 !important; }
+  .g-pick td:nth-child(3) { grid-area: 2 / 2; font-size: 12px; }
+  .g-pick td:nth-child(4) { display: none; }
+  .g-pick td:nth-child(5) { grid-area: 3 / 2; }
+  .g-pick td:nth-child(6) { grid-area: 1 / 3 / -1 / 4; align-self: start; }
+  .g-how { display: flex; gap: 4px; margin-top: 4px; }
+  .g-how button { flex: 1; min-width: 0; height: 38px; padding: 0; border-radius: 6px; font-size: 14px; font-weight: 700; }
+  .g-sign { width: 50px !important; height: 44px !important; font-size: 16px !important; }
+  /* the next round */
+  .g-next td:nth-child(3) { grid-area: 2 / 2; font-size: 12px; }
+  .g-next td:nth-child(4) { grid-area: 1 / 3; }
+  .g-next td:nth-child(5) { grid-area: 2 / 3; }
+  .g-next td:nth-child(6) { grid-area: 3 / 2 / 4 / 4; margin-top: 4px; }
+  .g-next td:nth-child(7) { grid-area: 3 / 2 / 4 / 4; justify-self: end; display: flex; flex-direction: column; gap: 2px; }
+}

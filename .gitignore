@@ -1,0 +1,11 @@
+node_modules/
+dist*/
+*.jks
+*.keystore
+*.apk
+.env*
+local.properties
+dist-desktop/
+dist-phone/
+versioner/
+publikversion/

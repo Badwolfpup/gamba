@@ -1,0 +1,42 @@
+{
+  "name": "gamba",
+  "private": true,
+  "license": "MIT",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:engine": "esbuild test/reference.ts --bundle --platform=node --format=esm --outfile=dist-test/reference.mjs --log-level=warning && node dist-test/reference.mjs",
+    "desktop": "tsx scripts/desktop.ts",
+    "phone": "tsx scripts/phone.ts"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
+    "@electron/packager": "^20.3.1",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/app": "^8.1.3",
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/file-transfer": "^2.0.8",
+    "@capacitor/filesystem": "^8.1.7",
+    "@capacitor/share": "^8.0.4",
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/space-grotesk": "^6.0.1",
+    "jsqr": "^1.4.0",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "velopack": "^1.2.161"
+  }
+}
