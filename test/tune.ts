@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { poolFrom } from '../engine/payout'
 import { generateP } from '../engine/psystem'
 import { generateU, SEARCH } from '../engine/usystem'
-const [kind, runs, moves, seed = '20261011'] = process.argv.slice(2), dir = '../gamba/research/app_reference'
+const [kind, runs, moves, seed = '20261011'] = process.argv.slice(2), dir = 'referens/facit'
 SEARCH.runs = SEARCH.pRuns = +runs; SEARCH.moves = +moves; SEARCH.pMoves = +moves; SEARCH.seed = +seed
 const rel: number[] = [], ms: number[] = []
 for (const f of readdirSync(dir)) {

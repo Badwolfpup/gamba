@@ -1,6 +1,6 @@
 # Gamba, the app
 
-Stryktipset / Europatipset systems as a Windows program (Electron + Velopack) and an Android app (Capacitor), one TypeScript code base. The rules of the systems are in `src/Rules.tsx`, as the user reads them, and in the comments of `engine/`. The engine is checked against answers from an earlier Python version, which lie outside the repository (`../gamba/research/app_reference`).
+Stryktipset / Europatipset systems as a Windows program (Electron + Velopack) and an Android app (Capacitor), one TypeScript code base. The rules of the systems are in `src/Rules.tsx`, as the user reads them, and in the comments of `engine/`. The engine is checked against answers from an earlier Python version, which lie in `referens/facit` (ignored by git, only on the user's computer; the Python code they came from is in `referens/python`, for reading, not for running).
 
 ## Working agreements
 
@@ -11,6 +11,7 @@ Stryktipset / Europatipset systems as a Windows program (Electron + Velopack) an
 - `appId` `app.badwolfpup.gamba` and the Velopack `packId` `Gamba` never change.
 - Never place bets or automate a betting site: only public read APIs, and a block is not worked around.
 - No results, rounds or personal data in the repo or in the packages: each app fetches the results itself. The rounds in `docs/bilder/` are made up.
+- **Team names**: `lagnamn.json` (Svenska Spel's spelling -> the model's) is built into the app and also read from the main branch on GitHub every six hours, so a pushed correction reaches every installed app (1.1.0 and later) without a release. Never move or rename the file. The value must be the spelling the results use after `resultName`. The app never picks a team by itself: a wrong team gives wrong chances without a sign of it.
 - No xG (Understat has been down since 2026-11-01).
 - Systems are rebuilt only when the user presses Uppdatera, never on opening. A played or own system is never touched.
 - The row file is made on the computer: Svenska Spel's upload does not work on a phone.
@@ -33,7 +34,7 @@ Rounds lie in `Documents\Gamba` on the computer (`import.json` there is merged i
 ```bash
 npm run typecheck
 node test/build.mjs                                        # bundles the checks into dist-test/
-node dist-test/reference.mjs ../gamba/research/app_reference 1/7   # the engine against Python, part 1 of 7: run the parts side by side
+node dist-test/reference.mjs referens/facit 1/7   # the engine against Python, part 1 of 7: run the parts side by side
 node dist-test/flow.mjs <empty folder> [europatipset]      # a whole round on the open draw
 node dist-test/sync.mjs <folder with rounds> <empty folder>
 npm run desktop [-- test|publik]                           # the program; test = installer in versioner/dator/ (raises the version)

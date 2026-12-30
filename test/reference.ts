@@ -1,4 +1,4 @@
-// The engine against today's Python code: every stored round, from gamba/research/app_reference.py.
+// The engine against the answers of the earlier Python version, for every round it had stored (referens/facit, not in the repository).
 //   npm run test:engine
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import { generateU } from '../engine/usystem'
 type Case = { id: string; game: Game; pool: PoolJson | null; matches: MatchInput[]; fixed: Frame; math: number[]; pick: Record<string, any>; result: string | null
   dividends: any; coupons: any[]; systems: Record<string, any>; m7h: any; custom?: any[]; payout?: any[] }
 
-const dir = process.argv[2] ?? '../gamba/research/app_reference'
+const dir = process.argv[2] ?? 'referens/facit'
 /** Part k of n: node dist-test/reference.mjs <folder> 1/7 */
 const [part, parts] = (process.argv[3] ?? '1/1').split('/').map(Number)
 const cases = readdirSync(dir).filter((f) => f.endsWith('.json')).sort().filter((_, i) => i % parts === part - 1).map((f): Case => JSON.parse(readFileSync(join(dir, f), 'utf8')))

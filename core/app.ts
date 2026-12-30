@@ -3,14 +3,17 @@ import type { Built } from '../engine/jobs'
 import { OUTCOMES, type Probs, type Sign } from '../engine/payout'
 import { fetchDraw, fetchForecast, fetchPool, fetchResult, liveOf, number, slateOf, type Forecast, type Slate, type SlateMatch } from './feeds'
 import { mergeRounds } from './merge'
-import { learnNames, leagueKind, TRAINED } from './names'
+import { learnNames, leagueKind, LIKELY, likeness, LIST, suggest, TRAINED } from './names'
 import { Results } from './results'
 import { Setting, Store } from './store'
 import { couponOf, fixedOf, GENERATED, inputs, scoreCoupon } from './systems'
 import { firstKickoff, FORMAT, lastKickoff, nowIso, Refusal, started, type Game, type Host, type Odds, type Round, type RoundMatch } from './types'
 
+const LIST_AGE = 6 * 3_600_000, LIST_WAIT = 4000
 const TRACK = 3 * 3_600_000, SCORE_AFTER = 4 * 3_600_000, AGAIN = 10 * 60_000
 export type Job = { state: 'running' | 'done' | 'failed'; step: string | null; last_line: null; error: string | null; draw: number; coupon_date: string }
+/** A name on the coupon that the user is asked about, or has answered. `team`: the answer; null: not known yet. `likely`: the first suggestion is much like it. */
+export type Asked = { feed: string; team: string | null; match_idx: number; league: string; suggest: string[]; likely: boolean }
 export type RoundSigns = { fixed_signs: Record<string, string>; fixed_math: number[]; pick_signs: Record<string, Sign> }
 
 /** Probabilities from odds, the margin taken out by a power: plain rescaling flatters the outsiders. */
@@ -43,34 +46,43 @@ export class App {
 
   // --- The next round ---------------------------------------------------------------------------------------
   private async slate(game: Game, draw?: number | null) {
-    const d = await fetchDraw(this.host, game, draw)
+    const [d] = await Promise.all([fetchDraw(this.host, game, draw), this.learn()])
     return { draw: d, slate: slateOf(d, (await this.names.get()).names) }
   }
   /** Why a match cannot be priced by the model: 'expected' in a league it does not follow, 'alias' for a name it should know. */
   private check(m: SlateMatch, teams: Record<string, string[]>, known: Set<string>) {
     const missing = [m.home, m.away].filter((t) => !known.has(t))
-    return { kind: leagueKind(m.league), missing, unpriced: !missing.length ? null : TRAINED.has(m.league) && teams[m.league]?.length ? 'alias' as const : 'expected' as const,
-      feed: Object.fromEntries([[m.home, m.feed[0]], [m.away, m.feed[1]]]) }
+    return { kind: leagueKind(m.league), missing, unpriced: !missing.length ? null : TRAINED.has(m.league) && teams[m.league]?.length ? 'alias' as const : 'expected' as const }
+  }
+  /** The slate's matches as the page shows them, the names it asks about, and per league the teams to choose from: its own first, then the country's. */
+  private asks(slate: Slate, teams: Record<string, string[]>, own: Record<string, string>) {
+    const known = new Set(Object.values(teams).flat()), matches = slate.matches.map((m) => ({ ...m, ...this.check(m, teams, known) }))
+    const taken = new Set(matches.flatMap((m) => [m.home, m.away]).filter((t) => known.has(t))), choice: Record<string, string[]> = {}
+    const names = matches.flatMap((m) => ([m.home, m.away] as const).flatMap((t, k): Asked[] => {
+      const feed = m.feed[k], unknown = m.unpriced === 'alias' && m.missing.includes(t)
+      if (!unknown && !own[feed]) return []
+      const all = (choice[m.league] ??= [...new Set([...(teams[m.league] ?? []), ...Object.keys(teams).filter((l) => l.split('-')[0] === m.league.split('-')[0]).flatMap((l) => teams[l])])])
+      const like = suggest(feed, all.filter((x) => x === t || !taken.has(x)))
+      return [{ feed, team: unknown ? null : t, match_idx: m.match_idx, league: m.league, suggest: like, likely: !!like[0] && likeness(feed, like[0]) >= LIKELY }]
+    }))
+    return { matches, names, teams: choice, flagged: matches.filter((m) => m.kind).length, unpriced: matches.filter((m) => m.unpriced).length }
   }
   async preview(game: Game, draw?: number | null) {
     const [{ draw: feed, slate }] = await Promise.all([this.slate(game, draw), this.results.refresh((s) => this.step(game, s))])
-    const [pool, teams, seeded] = await Promise.all([fetchPool(this.host, game, feed), this.results.teams(), this.store.find(game, slate.date)]), known = new Set(Object.values(teams).flat())
-    if (!known.size) throw new Refusal(503, 'Resultaten som modellen tränar på gick inte att hämta. Kontrollera nätet och försök igen.')
-    const matches = slate.matches.map((m) => ({ ...m, ...this.check(m, teams, known) }))
+    const [pool, teams, seeded, { names }] = await Promise.all([fetchPool(this.host, game, feed), this.results.teams(), this.store.find(game, slate.date), this.names.get()])
+    if (!Object.keys(teams).length) throw new Refusal(503, 'Resultaten som modellen tränar på gick inte att hämta. Kontrollera nätet och försök igen.')
     return { open: true as const, draw: slate.draw, coupon_date: slate.date, close_time: slate.closes, seeded: !!seeded, started: started(seeded ?? slate),
-      fixed_signs: seeded?.fixed_signs ?? {}, fixed_math: seeded?.fixed_math ?? [], pick_signs: seeded?.pick_signs ?? {}, jackpot_text: pool.jackpot_text ?? null, matches,
-      teams: Object.fromEntries(matches.filter((m) => m.unpriced === 'alias').map((m) => [m.league, teams[m.league]])),
-      flagged: matches.filter((m) => m.kind).length, unpriced: matches.filter((m) => m.unpriced).length, blocked: matches.some((m) => m.unpriced === 'alias') }
+      fixed_signs: seeded?.fixed_signs ?? {}, fixed_math: seeded?.fixed_math ?? [], pick_signs: seeded?.pick_signs ?? {}, jackpot_text: pool.jackpot_text ?? null, ...this.asks(slate, teams, names) }
   }
   private step(game: Game, text: string) { const j = this.jobs[game]; if (j?.state === 'running') j.step = text }
 
-  /** Opens a round: the answer comes at once, the work goes on (jobs). */
-  async open(game: Game, draw: number, exception: boolean, signs: RoundSigns): Promise<Job> {
+  /** Opens a round: the answer comes at once, the work goes on (jobs). `absent`: names the user says the model has no team for; those matches come from the odds. */
+  async open(game: Game, draw: number, exception: boolean, signs: RoundSigns, absent: string[] = []): Promise<Job> {
     if (Object.values(this.jobs).some((j) => j?.state === 'running')) throw new Refusal(409, 'En omgång håller redan på att byggas.')
     const p = await this.preview(game, draw)
     if (p.seeded) throw new Refusal(400, `Omgången ${p.coupon_date} finns redan.`)
     if (p.started) throw new Refusal(400, 'Omgången har redan startat.')
-    if (p.blocked) throw new Refusal(400, 'Tala om vilka lag de okända namnen är först.')
+    if (p.names.some((n) => !n.team && !absent.includes(n.feed))) throw new Refusal(400, 'Tala om vilka lag de okända namnen är först.')
     if (p.flagged && !exception) throw new Refusal(400, 'Omgången har cup- eller landskampsmatcher. Godkänn den som ett undantag.')
     if (Object.values(this.jobs).some((j) => j?.state === 'running')) throw new Refusal(409, 'En omgång håller redan på att byggas.')
     const job: Job = (this.jobs[game] = { state: 'running', step: 'Hämtar omgången', last_line: null, error: null, draw, coupon_date: p.coupon_date })
@@ -181,10 +193,15 @@ export class App {
     }
   }
   /** Names learnt since the program was built; the app works without. */
-  async learn(url: string): Promise<void> { try { learnNames((JSON.parse(await this.host.get(url)) as { alias?: Record<string, string> }).alias ?? {}) } catch { /* the names it has, then */ } }
+  /** Names put right since the app was built. Waited for a moment at most: without them, the ones it has. */
+  private learnt = { at: 0, done: Promise.resolve() }
+  private learn(): Promise<void> {
+    if (Date.now() - this.learnt.at > LIST_AGE) this.learnt = { at: Date.now(), done: this.host.get(LIST).then(learnNames).catch(() => { this.learnt.at = Date.now() - LIST_AGE + AGAIN }) }
+    return Promise.race([this.learnt.done, new Promise<void>((r) => setTimeout(r, LIST_WAIT))])
+  }
 }
 
-/** Rounds from the old program (gamba/research/app_export.py), laid in the folder as import.json: merged with what is here. */
+/** Rounds from the old program, laid in the folder as import.json: merged with what is here. */
 export async function takeImport(app: App): Promise<number> {
   const text = await app.host.files.read('import.json')
   if (!text) return 0

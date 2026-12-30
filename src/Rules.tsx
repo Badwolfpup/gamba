@@ -5,7 +5,9 @@ const PARTS: { title: string; rows: [string, string][] }[] = [
     ['Vad appen gör', 'Den räknar ut chanserna i omgångens 13 matcher, bygger system efter dem och visar vad systemen beräknas ge. Du spelar själv hos Svenska Spel; appen lämnar aldrig in något.'],
     ['Modellen', 'Lagens styrka i anfall och försvar beräknas ur resultaten i 17 ligor de senaste säsongerna, med mest vikt på de senaste matcherna. Den tränas om varje gång en omgång skapas eller uppdateras.'],
     ['Matcher utan modell', 'Finns laget inte i de ligorna, som svenska lag, kommer chanserna från Svenska Spels odds med marginalen borttagen. De märks "ingen modell" och garderas helst.'],
+    ['Okända lagnamn', 'Svenska Spel stavar ibland ett lag på ett annat sätt än resultaten appen räknar på. Då frågar den vilket lag det är, med de mest lika namnen först, och minns svaret. Ett nyuppflyttat lag kan saknas helt i resultaten; då räknas matchen från oddsen.'],
     ['Cup och landskamper', 'Modellen är inte byggd för dem. Appen varnar när kupongen har sådana matcher, och det är bäst att hoppa över omgången. Omgångar med tre eller fler räknas för sig i statistiken.'],
+    ['När det inte går', 'De flesta omgångar fungerar direkt. Udda omgångar med många cupmatcher, landskamper eller ovanliga ligor kan bli dåliga eller inte gå att räkna alls. Om Svenska Spel eller football-data.co.uk gör om sina sidor kan det behövas en ny version av appen.'],
   ] },
   { title: 'Utdelningen', rows: [
     ['Folket avgör', 'Varje rätt rad delar potten med alla andra som har den. En rad med bara favoriter delas av många och ger lite; skrällar ger mycket. Hur stor potten är spelar mindre roll än hur jämn omgången är.'],

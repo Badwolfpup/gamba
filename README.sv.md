@@ -44,10 +44,19 @@ installera appar. Appen säger till när det finns en ny version.
 Första gången hämtar appen resultaten som modellen behöver. För att koppla ihop telefon och dator: *Inställningar* på
 datorn visar en kod som telefonen läser av. De synkar över det egna nätet, krypterat och utan konto eller server.
 
+## Vad den inte klarar
+
+De flesta omgångar fungerar direkt. Ibland stavar Svenska Spel ett lag på ett annat sätt än resultaten gör. Då frågar appen
+vilket lag det är, med de mest lika namnen först, och minns svaret. Finns laget inte alls i resultaten räknas matchen från oddsen.
+
+Udda omgångar, med många cupmatcher, landskamper eller ligor som modellen inte följer, kan bli dåliga eller inte gå att räkna
+alls. Och om Svenska Spel eller football-data.co.uk gör om sina sidor kan det behövas en ny version av appen.
+
 ## Var uppgifterna kommer ifrån
 
 - **Matchresultat:** [football-data.co.uk](https://www.football-data.co.uk/). Den här säsongen och de tre före.
 - **Omgångar, folkets procent, odds, liveställning och utdelning:** Svenska Spels öppna spelsidor.
+- **Rättade lagnamn:** [`lagnamn.json`](lagnamn.json) här, så att ett rättat namn når alla appar.
 
 Varje installation hämtar uppgifterna själv, direkt därifrån. Inga resultat eller omgångar ligger här eller i
 installationsfilerna. Gamba är ett fristående hobbyprojekt och har ingen koppling till Svenska Spel eller

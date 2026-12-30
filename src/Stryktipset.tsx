@@ -382,8 +382,9 @@ interface NextMatch {
   kind: string | null;                          // 'cup' | 'international' | 'unknown league'
   unpriced: 'expected' | 'alias' | null;        // alias: unknown team in a league the model knows
   missing: string[];
-  feed: Record<string, string>;                 // our name -> Svenska Spel's own
 }
+// A name on the coupon that the user is asked about, or has answered (team; null = not yet)
+interface AskedName { feed: string; team: string | null; match_idx: number; league: string; suggest: string[]; likely: boolean }
 // NextMatch.kind as shown
 const KIND_SV: Record<string, string> = { cup: 'cup', international: 'landskamp', 'unknown league': 'okänd liga' };
 interface NextJob {
@@ -393,9 +394,10 @@ interface NextJob {
 interface NextPreview {
   open: boolean; reason?: string; draw?: number; coupon_date?: string; close_time?: string; seeded?: boolean;
   started?: boolean; fixed_signs?: Record<string, string>; fixed_math?: number[];
-  teams?: Record<string, string[]>;             // the league's known teams, for a match with an unknown name
+  names?: AskedName[];
+  teams?: Record<string, string[]>;             // the teams to choose from per league, for the matches in `names`
   pick_signs?: Record<string, string>;
-  jackpot_text?: string | null; matches?: NextMatch[]; flagged?: number; unpriced?: number; blocked?: boolean;
+  jackpot_text?: string | null; matches?: NextMatch[]; flagged?: number; unpriced?: number;
   job?: NextJob | null;
 }
 
@@ -431,6 +433,54 @@ export function Dialog({ title, width, onBack, children }: { title: React.ReactN
   );
 }
 
+// "Vilket lag är det här?": one name from the coupon, the likeliest teams as buttons, all of them behind "Annat lag"
+const plainText = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function NameChoice({ n, match, teams, absent, busy, open, onOpen, onTeam, onAbsent }: {
+  n: AskedName; match: string; teams: string[]; absent: boolean; busy: boolean; open: boolean;
+  onOpen: () => void; onTeam: (team: string) => void; onAbsent: () => void;
+}) {
+  const [all, setAll] = useState(false);
+  const [find, setFind] = useState('');
+  const answered = !!n.team || absent;
+  const choice: React.CSSProperties = { ...btn, height: 40, fontSize: 13, opacity: busy ? 0.5 : 1 };
+  const hits = teams.filter(t => plainText(t).includes(plainText(find.trim())));
+  const take = (t: string) => { setAll(false); setFind(''); onTeam(t); };
+  return (
+    <div id={`namn-${n.feed}`} style={{ borderTop: `1px solid ${T.line}`, padding: '10px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px' }}>
+        <span style={{ fontSize: 14 }}>
+          <b style={answered ? undefined : { color: T.bad }}>{n.feed}</b>
+          {n.team ? <> är <b>{n.team}</b></> : absent ? ' finns inte i resultaten, så matchen räknas från oddsen' : ''}
+        </span>
+        <span style={{ color: T.muted, fontSize: 12 }}>match {n.match_idx}, {match}</span>
+        {answered && !open && <button style={{ ...btn, marginLeft: 'auto' }} disabled={busy} aria-label={`Ändra ${n.feed}`} onClick={onOpen}>Ändra</button>}
+      </div>
+      {(!answered || open) && (
+        <>
+          <div role="group" aria-label={`Lag som liknar ${n.feed}`} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {n.suggest.map((t, i) => (
+              <button key={t} style={{ ...choice, borderColor: t === n.team || (!answered && !i && n.likely) ? T.accent : T.lineStrong }} aria-pressed={t === n.team} disabled={busy} onClick={() => take(t)}>{t}</button>
+            ))}
+            <button style={{ ...choice, color: T.muted }} aria-expanded={all} disabled={busy} onClick={() => setAll(a => !a)}>Annat lag</button>
+            <button style={{ ...choice, color: T.muted }} aria-pressed={absent} disabled={busy} onClick={() => { setAll(false); onAbsent(); }}
+              title="Till exempel ett nyuppflyttat lag. Matchen räknas då från Svenska Spels odds, och appen frågar igen nästa gång laget är med.">Laget finns inte här</button>
+          </div>
+          {all && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input autoFocus type="search" value={find} onChange={e => setFind(e.target.value)} placeholder="Sök bland lagen" aria-label="Sök bland lagen"
+                style={{ ...fieldStyle, height: 40, maxWidth: 320 }} />
+              <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, alignContent: 'flex-start' }}>
+                {hits.map(t => <button key={t} style={{ ...choice, height: 36 }} disabled={busy} onClick={() => take(t)}>{t}</button>)}
+                {!hits.length && <span style={{ color: T.muted, fontSize: 13 }}>Inget lag i landets ligor heter så. Välj "Laget finns inte här" om du är säker.</span>}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // A labelled form field: the label wraps its control, so the text names it and a click on it focuses it
 function Field({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
   return (
@@ -461,6 +511,10 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const [fixedMath, setFixedMath] = useState<number[]>([]);
   // the sign the generated U- and P-systems start from instead of the model's likeliest one
   const [pickSigns, setPickSigns] = useState<Record<string, string>>({});
+  // names the user says the model has no team for (this round only), the one being changed, and whether an answer was changed on a round that exists
+  const [absent, setAbsent] = useState<string[]>([]);
+  const [changing, setChanging] = useState<string | null>(null);
+  const [namesChanged, setNamesChanged] = useState(false);
   const toggleFixed = (idx: number, o: string) => setFixedSigns(fs => {
     const cur = fs[idx] ?? [];
     const next = cur.includes(o) ? cur.filter(x => x !== o) : OUTCOMES.filter(x => x === o || cur.includes(x));
@@ -470,24 +524,32 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
     return out;
   });
 
-  const load = useCallback(() => {
-    fetch(`${API}/next?game=${game}`)
+  // `names`: only the names were changed, so the signs set meanwhile stay
+  const load = useCallback((names = false) => {
+    return fetch(`${API}/next?game=${game}`)
       .then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.detail ?? String(r.status)); return b; })
       .then((b: NextPreview) => {
         setP(b);
         if (b.job?.state === 'running') setJob(b.job);
+        if (names) return;
         setFixedSigns(Object.fromEntries(Object.entries(b.fixed_signs ?? {}).map(([i, v]) => [Number(i), OUTCOMES.filter(o => v.includes(o))])));
         setFixedMath(b.fixed_math ?? []);
         setPickSigns(b.pick_signs ?? {});
       })
       .catch(e => setErr(String(e.message ?? e)));
   }, [game]);
-  useEffect(load, [load]);
+  useEffect(() => { void load(); }, [load]);
 
   // "Vilket lag är det här?": the answer is remembered for every coming round
-  const nameTeam = async (feed: string, team: string) => {
-    await fetch(`${API}/names`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: feed, team }) });
-    load();
+  const [naming, setNaming] = useState(false);
+  const nameTeam = async (feed: string, team: string | null) => {
+    setNaming(true);
+    try {
+      await fetch(`${API}/names`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: feed, team }) });
+      await load(true);
+      setChanging(null); setNamesChanged(true);
+      setAbsent(a => team ? a.filter(x => x !== feed) : [...new Set([...a, feed])]);
+    } finally { setNaming(false); }
   };
 
   const running = job?.state === 'running';
@@ -508,7 +570,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
     setErr(null);
     const r = await fetch(`${API}/next/seed?game=${game}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draw: p.draw, exception: !!p.flagged, ...signsBody }),
+      body: JSON.stringify({ draw: p.draw, exception: !!p.flagged, absent, ...signsBody }),
     });
     const b = await r.json();
     if (!r.ok) { setErr(b.detail ?? String(r.status)); return; }
@@ -525,6 +587,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const byMatch = (x: Record<string, string>) => Object.entries(x).sort((a, b) => Number(a[0]) - Number(b[0]));
   const signsKey = (fs: Record<string, string>, fm: number[], ps: Record<string, string>) => JSON.stringify([byMatch(fs), [...fm].sort((a, b) => a - b), byMatch(ps)]);
   const signsChanged = canEditSeeded && signsKey(signsBody.fixed_signs, signsBody.fixed_math, pickSigns) !== signsKey(p?.fixed_signs ?? {}, p?.fixed_math ?? [], p?.pick_signs ?? {});
+  const toSave = signsChanged || (canEditSeeded && namesChanged);
   const [saving, setSaving] = useState(false);
   const saveSigns = async () => {
     if (!p?.coupon_date) return;
@@ -545,15 +608,20 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
 
   const matches = p?.matches ?? [];
   const flagged = matches.filter(m => m.kind);
-  const unknown = matches.filter(m => m.unpriced === 'alias').flatMap(m => m.missing.map(name => ({ name, feed: m.feed[name], teams: p?.teams?.[m.league] ?? [], match: `${m.home} – ${m.away}` })));
+  const names = p?.seeded && p.started ? [] : p?.names ?? [];
+  // on a round that exists an unanswered name was said to be missing when it was made
+  const isAbsent = (n: AskedName) => !n.team && (!!p?.seeded || absent.includes(n.feed));
+  const unanswered = names.filter(n => !n.team && !isAbsent(n));
+  const nameOf = (m: NextMatch, team: string) => names.find(n => n.match_idx === m.match_idx && (n.team ?? n.feed) === team);
+  const showName = (feed: string) => { setChanging(feed); requestAnimationFrame(() => document.getElementById(`namn-${feed}`)?.scrollIntoView({ block: 'center' })); };
   const fromOdds = matches.filter(m => m.unpriced === 'expected' && !m.kind);
-  const canAccept = !!p?.open && !p.seeded && !p.blocked && !running && job?.state !== 'done';
+  const canAccept = !!p?.open && !p.seeded && !unanswered.length && !naming && !running && job?.state !== 'done';
   const exception = flagged.length > 0;
   const close = p?.close_time ? new Date(p.close_time) : null;
   const th: React.CSSProperties = { ...lblStyle, padding: '6px 8px', textAlign: 'left', whiteSpace: 'nowrap' };
   const td: React.CSSProperties = { padding: '6px 8px', whiteSpace: 'nowrap', borderTop: `1px solid ${T.line}` };
   const kindSv = (k: string) => KIND_SV[k] ?? k;
-  const busy = running || saving;
+  const busy = running || saving || naming;
 
   return (
     <Dialog title={`Nästa omgång – ${title}`} width={960} onBack={() => { if (!busy) onClose(); }}>
@@ -580,20 +648,20 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
               </div>
             </Banner>
           )}
-          {!p.seeded && unknown.length > 0 && (
-            <Banner tone="error">
-              <b>Vilket lag är det här?</b> Svenska Spel stavar {unknown.length > 1 ? 'några lag' : 'ett lag'} på ett sätt som appen inte känner igen. Välj laget, så minns den det.
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                {unknown.map(u => (
-                  <label key={u.name} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                    <b style={{ minWidth: 140 }}>{u.name}</b>
-                    <select style={fieldStyle} value="" disabled={busy} onChange={e => nameTeam(u.feed, e.target.value)}>
-                      <option value="">välj lag…</option>
-                      {u.teams.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                    <span style={{ color: T.muted, fontSize: 12 }}>{u.match}</span>
-                  </label>
-                ))}
+          {names.length > 0 && (
+            <Banner tone={unanswered.length ? 'error' : 'info'}>
+              {unanswered.length ? (
+                <><b>{unanswered.length > 1 ? `Vilka lag är det här? ${unanswered.length} kvar.` : 'Vilket lag är det här?'}</b> Svenska Spel stavar inte som resultaten appen räknar på. Välj laget, så minns appen det till nästa gång.</>
+              ) : <><b>Lagnamn du har pekat ut.</b> Stämmer något inte går det att ändra här.</>}
+              <div style={{ marginTop: 8 }}>
+                {names.map(n => {
+                  const m = matches.find(x => x.match_idx === n.match_idx)!;
+                  return (
+                    <NameChoice key={n.feed} n={n} match={`${m.home} – ${m.away}`} teams={p.teams?.[n.league] ?? []} absent={isAbsent(n)} busy={busy}
+                      open={changing === n.feed} onOpen={() => setChanging(n.feed)} onTeam={t => void nameTeam(n.feed, t)}
+                      onAbsent={() => { if (n.team) void nameTeam(n.feed, null); else { setAbsent(a => [...new Set([...a, n.feed])]); setChanging(null); } }} />
+                  );
+                })}
               </div>
             </Banner>
           )}
@@ -627,15 +695,19 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
                     <td style={{ ...td, ...tnum, color: T.muted }}>{m.match_idx}</td>
                     <td style={td}>
                       {[m.home, m.away].map((t, i) => {
-                        const unknown = m.unpriced === 'alias' && m.missing.includes(t);
+                        const n = nameOf(m, t), open = n && unanswered.includes(n);
                         return (
-                          <span key={i} title={unknown ? 'Okänt lagnamn' : undefined}
-                            style={unknown ? { color: T.bad, textDecoration: 'underline wavy', textUnderlineOffset: 3 } : undefined}>
-                            {i ? ' – ' : ''}{t}
+                          <span key={i}>
+                            {i ? ' – ' : ''}
+                            {n ? (
+                              <button title={open ? 'Okänt lagnamn. Tala om vilket lag det är.' : `${n.feed}, som du har pekat ut. Klicka för att ändra.`} disabled={busy} onClick={() => showName(n.feed)}
+                                style={{ background: 'none', border: 'none', padding: '6px 0', margin: '-6px 0', font: 'inherit', cursor: 'pointer', textAlign: 'left', textUnderlineOffset: 3,
+                                         color: open ? T.bad : T.text, textDecoration: open ? 'underline wavy' : 'underline dotted' }}>{t}</button>
+                            ) : t}
                           </span>
                         );
                       })}
-                      {m.unpriced === 'expected' && <UnpricedBadge source="ss_odds" />}
+                      {(m.unpriced === 'expected' || names.some(n => n.match_idx === m.match_idx && isAbsent(n))) && <UnpricedBadge source="ss_odds" />}
                     </td>
                     <td style={{ ...td, color: m.kind ? T.amber : T.muted }}>
                       {m.league.replace(/^[A-Z]+-/, '')}{m.kind ? ` · ${kindSv(m.kind)}` : ''}
@@ -698,12 +770,12 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
         <button onClick={onClose} disabled={busy}
           title={running ? 'Bygger, vänta tills det är klart' : saving ? 'Bygger om, vänta tills det är klart' : undefined}
           style={{ ...btn, opacity: busy ? 0.5 : 1, cursor: busy ? 'default' : 'pointer' }}>
-          {(p?.open && !p.seeded && job?.state !== 'failed') || signsChanged ? 'Avbryt' : 'Stäng'}
+          {(p?.open && !p.seeded && job?.state !== 'failed') || toSave ? 'Avbryt' : 'Stäng'}
         </button>
         {canEditSeeded && (
-          <button onClick={saveSigns} disabled={!signsChanged || saving}
-            title={signsChanged ? undefined : 'Ändra ett tecken först'}
-            style={{ ...btnPrimary, opacity: signsChanged && !saving ? 1 : 0.4, cursor: signsChanged && !saving ? 'pointer' : 'default' }}>
+          <button onClick={saveSigns} disabled={!toSave || busy}
+            title={toSave ? undefined : 'Ändra ett tecken eller ett lagnamn först'}
+            style={{ ...btnPrimary, opacity: toSave && !busy ? 1 : 0.4, cursor: toSave && !busy ? 'pointer' : 'default' }}>
             {saving ? 'Bygger om…' : 'Spara och bygg om'}
           </button>
         )}

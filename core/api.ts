@@ -103,7 +103,7 @@ async function route(app: App, q: Request): Promise<Response> {
     case 'GET next':
       if (parts[2] === 'status') return ok(app.jobs[game] ?? { state: 'idle' })
       try { return ok({ ...(await app.preview(game)), job: app.jobs[game] ?? null }) } catch (e) { if (e instanceof Refusal && e.status === 404) return ok({ open: false, reason: e.message }); throw e }
-    case 'POST next': return ok(await app.open(game, Number(B.draw), !!B.exception, roundSigns(B)))
+    case 'POST next': return ok(await app.open(game, Number(B.draw), !!B.exception, roundSigns(B), Array.isArray(B.absent) ? (B.absent as unknown[]).map(String) : []))
     case 'GET names': return ok((await app.names.get()).names)
     case 'PUT names': {
       const { name, team } = B as unknown as { name: string; team: string | null }, names = { ...(await app.names.get()).names }

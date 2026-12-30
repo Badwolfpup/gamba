@@ -51,10 +51,20 @@ The first time, the app fetches the results that the model needs. To pair the ph
 (Settings) on the computer shows a code for the phone to scan. They sync over the home network, encrypted, with no account
 and no server.
 
+## What it can't handle
+
+Most rounds work straight away. Sometimes Svenska Spel spells a team in a way the results don't. The app then asks which team it
+is, with the closest names first, and remembers the answer. If the team isn't in the results at all, that match is worked out from
+the odds instead.
+
+Unusual rounds, with many cup ties, internationals or leagues the model doesn't follow, can turn out poorly or not work at all.
+And if Svenska Spel or football-data.co.uk rebuild their pages, a new version of the app may be needed.
+
 ## Where the data comes from
 
 - **Match results:** [football-data.co.uk](https://www.football-data.co.uk/). This season and the three before it.
 - **Rounds, the public's picks, odds, live scores and payouts:** Svenska Spel's open game pages.
+- **Corrected team names:** [`lagnamn.json`](lagnamn.json) here, so that a name put right reaches every app.
 
 Every installation fetches the data itself, straight from there. No results or rounds are stored here or in the installers.
 Gamba is an independent hobby project with no connection to Svenska Spel or football-data.co.uk. If you represent either of
