@@ -2,8 +2,10 @@
 import type { Built } from '../engine/jobs'
 import { OUTCOMES, type Probs, type Sign } from '../engine/payout'
 import { fetchDraw, fetchForecast, fetchPool, fetchResult, liveOf, number, slateOf, type Forecast, type Slate, type SlateMatch } from './feeds'
+import { Espn } from './espn'
+import { matchStats } from './matchstats'
 import { mergeRounds } from './merge'
-import { learnNames, leagueKind, LIKELY, likeness, LIST, suggest, TRAINED } from './names'
+import { learnNames, leagueKind, LIKELY, likeness, LIST, suggest, teamName, TRAINED } from './names'
 import { Results } from './results'
 import { Setting, Store } from './store'
 import { couponOf, fixedOf, GENERATED, inputs, scoreCoupon } from './systems'
@@ -14,7 +16,7 @@ const TRACK = 3 * 3_600_000, SCORE_AFTER = 4 * 3_600_000, AGAIN = 10 * 60_000
 export type Job = { state: 'running' | 'done' | 'failed'; step: string | null; last_line: null; error: string | null; draw: number; coupon_date: string }
 /** A name on the coupon that the user is asked about, or has answered. `team`: the answer; null: not known yet. `likely`: the first suggestion is much like it. */
 export type Asked = { feed: string; team: string | null; match_idx: number; league: string; suggest: string[]; likely: boolean }
-export type RoundSigns = { fixed_signs: Record<string, string>; fixed_math: number[]; pick_signs: Record<string, Sign> }
+export type RoundSigns = { fixed_signs: Record<string, string>; fixed_math: number[]; fixed_group: number[]; pick_signs: Record<string, Sign> }
 
 /** Probabilities from odds, the margin taken out by a power: plain rescaling flatters the outsiders. */
 export function fromOdds(odds: Odds): Probs | null {
@@ -31,6 +33,7 @@ export function fromOdds(odds: Odds): Probs | null {
 export class App {
   readonly store: Store
   readonly results: Results
+  readonly espn: Espn
   readonly names: Setting<{ names: Record<string, string> }>
   readonly jobs: Partial<Record<Game, Job>> = {}
   private forecasts = new Map<string, { at: number; value: Promise<Forecast | null> }>()
@@ -41,7 +44,14 @@ export class App {
   constructor(readonly host: Host) {
     this.store = new Store(host.files, () => host.changed?.())
     this.results = new Results(host)
+    this.espn = new Espn(host)
     this.names = new Setting(host.files, 'lagnamn-egna.json', { names: {} })
+  }
+
+  /** What lies behind a match: the table, the teams' matches, their meetings. */
+  async stats(league: string, home: string, away: string) {
+    const { names } = await this.names.get()
+    return matchStats(this.results, this.espn, league, teamName(home, names), teamName(away, names))
   }
 
   // --- The next round ---------------------------------------------------------------------------------------
@@ -49,10 +59,10 @@ export class App {
     const [d] = await Promise.all([fetchDraw(this.host, game, draw), this.learn()])
     return { draw: d, slate: slateOf(d, (await this.names.get()).names) }
   }
-  /** Why a match cannot be priced by the model: 'expected' in a league it does not follow, 'alias' for a name it should know. */
+  /** Why a match without odds cannot be priced by the model either: 'expected' in a league it does not follow, 'alias' for a name it should know. */
   private check(m: SlateMatch, teams: Record<string, string[]>, known: Set<string>) {
-    const missing = [m.home, m.away].filter((t) => !known.has(t))
-    return { kind: leagueKind(m.league), missing, unpriced: !missing.length ? null : TRAINED.has(m.league) && teams[m.league]?.length ? 'alias' as const : 'expected' as const }
+    const no_odds = !fromOdds(m.odds), missing = no_odds ? [m.home, m.away].filter((t) => !known.has(t)) : []
+    return { kind: leagueKind(m.league), no_odds, missing, unpriced: !missing.length ? null : TRAINED.has(m.league) && teams[m.league]?.length ? 'alias' as const : 'expected' as const }
   }
   /** The slate's matches as the page shows them, the names it asks about, and per league the teams to choose from: its own first, then the country's. */
   private asks(slate: Slate, teams: Record<string, string[]>, own: Record<string, string>) {
@@ -70,13 +80,13 @@ export class App {
   async preview(game: Game, draw?: number | null) {
     const [{ draw: feed, slate }] = await Promise.all([this.slate(game, draw), this.results.refresh((s) => this.step(game, s))])
     const [pool, teams, seeded, { names }] = await Promise.all([fetchPool(this.host, game, feed), this.results.teams(), this.store.find(game, slate.date), this.names.get()])
-    if (!Object.keys(teams).length) throw new Refusal(503, 'Resultaten som modellen tränar på gick inte att hämta. Kontrollera nätet och försök igen.')
+    if (!Object.keys(teams).length && slate.matches.some((m) => !fromOdds(m.odds))) throw new Refusal(503, 'Resultaten som modellen tränar på gick inte att hämta. Kontrollera nätet och försök igen.')
     return { open: true as const, draw: slate.draw, coupon_date: slate.date, close_time: slate.closes, seeded: !!seeded, started: started(seeded ?? slate),
-      fixed_signs: seeded?.fixed_signs ?? {}, fixed_math: seeded?.fixed_math ?? [], pick_signs: seeded?.pick_signs ?? {}, jackpot_text: pool.jackpot_text ?? null, ...this.asks(slate, teams, names) }
+      fixed_signs: seeded?.fixed_signs ?? {}, fixed_math: seeded?.fixed_math ?? [], fixed_group: seeded?.fixed_group ?? [], pick_signs: seeded?.pick_signs ?? {}, jackpot_text: pool.jackpot_text ?? null, ...this.asks(slate, teams, names) }
   }
   private step(game: Game, text: string) { const j = this.jobs[game]; if (j?.state === 'running') j.step = text }
 
-  /** Opens a round: the answer comes at once, the work goes on (jobs). `absent`: names the user says the model has no team for; those matches come from the odds. */
+  /** Opens a round: the answer comes at once, the work goes on (jobs). `absent`: names the user says the model has no team for. */
   async open(game: Game, draw: number, exception: boolean, signs: RoundSigns, absent: string[] = []): Promise<Job> {
     if (Object.values(this.jobs).some((j) => j?.state === 'running')) throw new Refusal(409, 'En omgång håller redan på att byggas.')
     const p = await this.preview(game, draw)
@@ -91,7 +101,7 @@ export class App {
   }
   private async make(game: Game, draw: number, signs: RoundSigns): Promise<void> {
     const { draw: feed, slate } = await this.slate(game, draw), pool = await fetchPool(this.host, game, feed), now = nowIso()
-    this.step(game, 'Tränar modellen')
+    this.step(game, 'Räknar chanserna')
     const matches = await this.price(slate, null)
     const r: Round = { format: FORMAT, game, date: slate.date, draw: slate.draw, closes: slate.closes, updated_at: now, folket_at: now, modelled_at: now, generated_at: null, matches, pool,
       ...signs, result: null, turnover: null, coupons: [], drafts: [], gone: {}, notes: [] }
@@ -101,20 +111,24 @@ export class App {
     await this.store.merge(r, mergeRounds)
   }
 
-  /** The slate with fresh probabilities. Trained on the results at hand; a match the model lacks a team for comes from the odds. */
+  /** What the model says, trained on the results at hand; null for a match it lacks a team for, or all when there are no results. */
+  private async own(slate: Slate): Promise<(Probs | null)[]> {
+    const games = slate.matches.map(({ home, away, league }) => ({ home, away, league }))
+    try { await this.results.refresh(); return await this.host.run({ kind: 'fit', matches: await this.results.matches(), games }) } catch { return games.map(() => null) }
+  }
+  /** The slate with fresh probabilities: from the odds, or from the model where there are none yet. */
   private async price(slate: Slate, before: Round | null): Promise<RoundMatch[]> {
-    await this.results.refresh()
-    const probs = await this.host.run({ kind: 'fit', matches: await this.results.matches(), games: slate.matches.map(({ home, away, league }) => ({ home, away, league })) })
+    const own = await this.own(slate)
     return slate.matches.map((m, k): RoundMatch => {
-      const old = before?.matches.find((x) => x.match_idx === m.match_idx), { feed: _, ...rest } = m, odds = probs[k] ? null : fromOdds(m.odds)
-      if (!probs[k] && !odds && !old) throw new Refusal(409, `${m.home} – ${m.away} har varken modell eller odds. Försök igen när Svenska Spel har lagt ut oddsen.`)
-      return { ...rest, live: old?.live ?? null, ...(probs[k] ? { model: probs[k], unpriced: false, prob_source: 'model' } : odds ? { model: odds, unpriced: true, prob_source: 'ss_odds' }
+      const old = before?.matches.find((x) => x.match_idx === m.match_idx), { feed: _, ...rest } = m, odds = fromOdds(m.odds)
+      if (!odds && !own[k] && !old) throw new Refusal(409, `${m.home} – ${m.away} har varken odds eller modell. Försök igen när Svenska Spel har lagt ut oddsen.`)
+      return { ...rest, live: old?.live ?? null, own: own[k] ?? old?.own ?? null, ...(odds ? { model: odds, unpriced: false, prob_source: 'odds' } : own[k] ? { model: own[k], unpriced: false, prob_source: 'model' }
         : { model: old!.model, unpriced: old!.unpriced, prob_source: old!.prob_source }) }
     })
   }
   private async build(r: Round, systems: string[], done: (n: number) => void = () => {}): Promise<{ built: Built[]; notes: string[] }> {
     let n = 0
-    const notes: string[] = [], options = { fixed: fixedOf(r), fixedMath: r.fixed_math }
+    const notes: string[] = [], options = { fixed: fixedOf(r), fixedMath: r.fixed_math, fixedGroup: r.fixed_group }
     const built = await Promise.all(systems.map(async (system) => {
       try { return await this.host.run({ kind: 'system', system, game: r.game, pool: r.pool, matches: inputs(r, true), options }) }
       catch (e) { if (!(e instanceof Refusal)) throw e; notes.push(`${system}: ${e.message}`); return null } finally { done(++n) }

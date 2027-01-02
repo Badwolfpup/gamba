@@ -17,10 +17,12 @@ export const T = {
   muted: 'var(--g-muted)',            // secondary text (4.5:1 on bg and surface)
   faint: 'var(--g-faint)',            // an unset sign, a missing value: never for text that must be read
   accent: 'var(--g-accent)',          // selection, primary button, links
-  accentBg: 'var(--g-accent-bg)',     // the selected row / tab
+  accentBg: 'var(--g-accent-bg)',     // the selected tab, a notice
+  row: 'var(--g-row)',                // the marked row of a table or list; its element has the class g-picked or g-mine
   onAccent: 'var(--g-on-accent)',     // text on an accent / amber fill
   sign: 'var(--g-sign)',              // a covered sign chip
   signOff: 'var(--g-sign-off)',       // an uncovered sign chip
+  uBar: 'var(--g-u-bar)',             // the bar under a U-sign: white on dark, dark on light
   amber: 'var(--g-amber)',            // played / locked / attention
   amberTint: 'var(--g-amber-tint)',   // a flagged row
   good: 'var(--g-good)',

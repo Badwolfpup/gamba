@@ -95,7 +95,7 @@ export default function Settings({ theme, setTheme, data, showRules }: { theme: 
           {(['dark', 'light'] as const).map((t) => <button key={t} style={chip(theme === t)} aria-pressed={theme === t} onClick={() => setTheme(t)}>{t === 'dark' ? 'Mörkt' : 'Ljust'}</button>)}
         </div>
       </Part>
-      <Part title="Resultaten modellen lär av">
+      <Part title="Resultaten">
         <p style={text}>{now?.max_date ? `Hämtade till och med ${dayMonth(now.max_date)}.` : 'Inga hämtade än.'} Appen hämtar de senaste själv när en omgång skapas eller uppdateras.</p>
         <div style={row}><button style={{ ...btn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={fetchResults}>{busy ? 'Hämtar…' : 'Hämta nu'}</button></div>
       </Part>
@@ -112,7 +112,7 @@ export default function Settings({ theme, setTheme, data, showRules }: { theme: 
       <Part title="Om appen">
         <p style={text}>{d.name}, version {version}. {d.computer ? 'Omgångarna ligger i mappen Gamba bland dina dokument.' : 'Omgångarna ligger i appen, och på datorn om den är kopplad.'}</p>
         {d.computer && <div style={row}><button style={btn} onClick={d.computer.openFolder}>Öppna mappen</button></div>}
-        <p style={quiet}>Appen kommer inte från Svenska Spel och lämnar inte in några spel. Den räknar på chanser och utdelningar; det är uppskattningar, och de allra flesta omgångar förlorar man på. Matcher, folket och resultat kommer från Svenska Spel, äldre resultat från football-data.co.uk.</p>
+        <p style={quiet}>Appen kommer inte från Svenska Spel och lämnar inte in några spel. Den räknar på chanser och utdelningar; det är uppskattningar, och de allra flesta omgångar förlorar man på. Matcher, folket och resultat kommer från Svenska Spel, äldre resultat från football-data.co.uk. Cupmatcher, mål, kort och matchstatistik kommer från ESPN.</p>
         <p style={quiet}>Åldersgräns 18 år. Känns spelandet inte bra: Stödlinjen, 020-819 100, stodlinjen.se.</p>
       </Part>
     </div>

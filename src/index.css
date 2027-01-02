@@ -9,8 +9,8 @@
   color-scheme: dark;
   --g-bg: #0e1116; --g-surface: #161b22; --g-inset: #0e1116; --g-line: #222a35; --g-line-strong: #3a4656;
   --g-text: #e6e9ee; --g-muted: #9aa4b2; --g-faint: #5d6875;
-  --g-accent: #6ea8ff; --g-accent-bg: #1b2636; --g-on-accent: #0e1116;
-  --g-sign: #2b5fb0; --g-sign-off: #1b222c;
+  --g-accent: #6ea8ff; --g-accent-bg: #1b2636; --g-on-accent: #0e1116; --g-row: #284a7c; --g-row-muted: #c6d0de; --g-row-good: #86e0b4;
+  --g-sign: #2b5fb0; --g-sign-off: #1b222c; --g-u-bar: #ffffff;
   --g-amber: #f0b429; --g-amber-tint: rgba(240, 180, 41, 0.10);
   --g-good: #4cc38a; --g-bad: #ff8f8f; --g-bad-tint: rgba(255, 143, 143, 0.18);
   --g-heat-low: #1b222c; --g-heat-low-fg: #9aa4b2;
@@ -23,8 +23,8 @@
   color-scheme: light;
   --g-bg: #f3f5f8; --g-surface: #ffffff; --g-inset: #eef1f5; --g-line: #dde2ea; --g-line-strong: #b4bdca;
   --g-text: #1a202a; --g-muted: #556072; --g-faint: #9aa4b2;
-  --g-accent: #1d63cf; --g-accent-bg: #e2edfd; --g-on-accent: #ffffff;
-  --g-sign: #2b5fb0; --g-sign-off: #e6eaf0;
+  --g-accent: #1d63cf; --g-accent-bg: #e2edfd; --g-on-accent: #ffffff; --g-row: #d6e5fb; --g-row-muted: #4a5568; --g-row-good: #12633d;
+  --g-sign: #2b5fb0; --g-sign-off: #e6eaf0; --g-u-bar: #1a202a;
   --g-amber: #8f5f00; --g-amber-tint: rgba(210, 150, 0, 0.14);
   --g-good: #17784a; --g-bad: #c2362b; --g-bad-tint: rgba(194, 54, 43, 0.13);
   --g-heat-low: #e8ecf1; --g-heat-low-fg: #556072;
@@ -55,14 +55,19 @@ body {
   .pk-msg { min-height: 20px; }                 /* Optimera's message */
   .pk-groups { min-height: 112px; }             /* three condition groups (the most a system has) */
   .pk-line { min-height: 22px; }                /* the guarantee line, also when there is none */
-  .pk-stats-u { min-height: 96px; }             /* U: rows, guarantee, payout, note */
-  .pk-stats-p { min-height: 210px; }            /* P: rows, payout, note, then the removed rows' block */
+  .pk-stats-u { min-height: 124px; }            /* U: rows, guarantee, payout, note, before and now */
+  .pk-stats-p { min-height: 238px; }            /* P: rows, payout, note, before and now, then the removed rows' block */
   .pk-trim { min-height: 112px; }               /* P: removed rows with the window slider, or Ångra */
   .pk-err { min-height: 20px; }                 /* a save error */
 }
 
 button, input, select { font-family: inherit; }
 body:has(.g-dim) { overflow: hidden; }
+/* A dialog that grows (Dialog, width 'grow'): only .g-grow decides its width; the rest fills it, and text (.g-keep) stays as wide as it was at first */
+.g-fit { min-width: min(460px, 100%); }
+.g-fit > :not(.g-grow) { width: 0; min-width: 100%; }
+.g-fit > .g-keep { min-width: min(100%, calc(var(--g-first, 100vw) - 42px)); }
+.g-fit > * > .g-keep { max-width: calc(var(--g-first, 100vw) - 68px); }
 .g-bar { position: sticky; top: -20px; z-index: 3; background: var(--g-surface); margin: 0 -20px; padding: 8px 20px; border-bottom: 1px solid var(--g-line); }
 :focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 
@@ -81,6 +86,64 @@ body:has(.g-dim) { overflow: hidden; }
 .g-scan { position: fixed; inset: 0; z-index: 60; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; background: var(--g-bg);
   padding: calc(var(--g-safe-top) + 16px) 16px calc(var(--g-safe-bottom) + 16px); }
 .g-bottom { display: none; }
+
+/* --- The statistics behind a match (MatchStats.tsx): over everything but the title bar --- */
+.g-match { background: none; border: 0; padding: 4px 0; margin: -4px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline transparent; text-underline-offset: 3px; transition: text-decoration-color 120ms; }
+.g-match:hover, td:hover > .g-match { text-decoration-color: var(--g-accent); }
+.g-over { position: fixed; inset: 42px 0 0; z-index: 55; overflow-y: auto; background: var(--g-bg); color: var(--g-text); padding: 0 24px 32px; font-size: 14px; outline: none; }
+/* The scrollbar takes its room from the margin, so nothing moves when it comes or goes: the page is laid out over the window's whole
+   width, and the statistics keep the bar's room on both sides (24 px with it) */
+@media (min-width: 721px) { body { overflow-x: hidden; } #root { width: 100vw; } .g-over { scrollbar-gutter: stable both-edges; padding: 0 9px 32px; } }
+body:has(.g-over) { overflow: hidden; }
+.g-overhead { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 14px 0; background: var(--g-bg); max-width: 2200px; margin: auto; }
+.g-overtitle { flex: 1; min-width: 200px; }
+.g-overtitle h1 { font: 700 22px/1.25 'Space Grotesk Variable', 'Inter Variable', system-ui, sans-serif; }
+.g-overtitle span { color: var(--g-muted); font-size: 13px; }
+.g-overhead label { display: flex; gap: 7px; align-items: center; cursor: pointer; }
+.g-over input { width: 16px; height: 16px; accent-color: var(--g-accent); }
+.g-step { display: flex; gap: 6px; }
+.g-step button:disabled { opacity: 0.35; cursor: default !important; }
+.g-note { color: var(--g-muted); font-size: 13px; padding: 6px 0; max-width: 2200px; margin: auto; }
+.g-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 16px; align-items: start; max-width: 2200px; margin: auto; }
+.g-table { grid-row: 1 / 3; container-type: inline-size; }
+.g-meetings { grid-column: 2 / 4; }
+.g-box { padding: 16px; min-width: 0; }
+.g-boxhead { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+.g-boxhead h2 { flex: 1; }
+.g-seg { display: flex; }
+.g-seg button { height: 32px; padding: 0 12px; margin-left: -1px; border: 1px solid var(--g-line-strong); background: none; color: var(--g-muted); font-weight: 600; font-size: 12px; cursor: pointer; }
+.g-seg button:first-child { border-radius: 7px 0 0 7px; } .g-seg button:last-child { border-radius: 0 7px 7px 0; }
+.g-seg button[aria-pressed=true] { position: relative; background: var(--g-accent-bg); color: var(--g-text); border-color: var(--g-accent); }
+.g-table table { width: 100%; border-collapse: collapse; }
+.g-table th { padding: 4px 6px; text-align: right; font-size: 11px; font-weight: 600; color: var(--g-muted); }
+.g-table td { padding: 5px 6px; text-align: right; border-top: 1px solid var(--g-line); white-space: nowrap; }
+.g-table th:nth-child(2), .g-table td:nth-child(2), .g-table th:last-child { text-align: left; }
+.g-table td:nth-child(2) { width: 40%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.g-table th:last-child, .g-table td:last-child { width: 1%; padding-left: 12px; text-align: left; }
+/* a marked row in a table or list: its own ground, and texts that can be read on it */
+.g-mine, .g-picked { --g-muted: var(--g-row-muted); --g-good: var(--g-row-good); }
+.g-mine td { background: var(--g-row); font-weight: 700; } .g-mine td:first-child { box-shadow: inset 3px 0 0 var(--g-accent); }
+.g-marks { display: inline-flex; gap: 3px; vertical-align: middle; }
+.g-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; flex-shrink: 0; border-radius: 4px; color: #fff; font: 700 11px/1 system-ui, sans-serif; cursor: default; }
+.g-V { background: #23855a; } .g-O { background: #d9a320; color: #0e1116; } .g-F { background: #cf4540; }
+/* ten results where there is room for them, else five */
+.g-table .g-mark:nth-child(n + 6) { display: none; }
+@container (min-width: 720px) { .g-table .g-mark:nth-child(n + 6) { display: inline-grid; } }
+.g-strip { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 12px; color: var(--g-muted); font-size: 12px; }
+.g-strip .g-mark { width: 28px; height: 28px; border-radius: 6px; font-size: 15px; }
+.g-recent { border-top: 1px solid var(--g-line); }
+.g-recent > button { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.g-recent > button > :first-child { min-width: 46px; white-space: nowrap; } .g-recent > button > .g-year { min-width: 86px; }
+.g-teams { flex: 1; min-width: 0; } .g-recent small { color: var(--g-muted); font-size: 11px; } .g-teams small { display: block; }
+.g-redcard { display: inline-block; width: 9px; height: 13px; margin: 0 6px; border-radius: 2px; background: #e5383b; vertical-align: -1px; }
+.g-ball { display: inline-block; width: 8px; height: 8px; margin: 0 7px 1px 6px; border-radius: 50%; background: var(--g-text); }
+.g-what { margin-bottom: 10px; padding: 12px; border-radius: 8px; background: var(--g-inset); font-size: 13px; }
+.g-events { display: grid; grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr); gap: 3px 6px; margin-bottom: 10px; }
+.g-events > :nth-child(3n + 1) { text-align: right; } .g-events > :nth-child(3n + 2) { text-align: center; color: var(--g-muted); }
+.g-stat { display: grid; grid-template-columns: 52px 1fr 52px; gap: 2px; text-align: center; padding: 2px 0 5px; font-variant-numeric: tabular-nums; }
+.g-stat > span { color: var(--g-muted); } .g-stat > i { grid-column: 1 / -1; display: grid; gap: 2px; height: 4px; }
+.g-stat > i > i { border-radius: 2px; background: var(--g-line-strong); } .g-stat .g-more { background: var(--g-accent); }
+@media (max-width: 1350px) { .g-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: none; } .g-table, .g-meetings { grid-column: 1 / -1; grid-row: auto; } }
 
 /* --- Phone width (useNarrow in device.ts draws the same line) --- */
 @media (max-width: 720px) {
@@ -144,5 +207,21 @@ body:has(.g-dim) { overflow: hidden; }
   .g-next td:nth-child(4) { grid-area: 1 / 3; }
   .g-next td:nth-child(5) { grid-area: 2 / 3; }
   .g-next td:nth-child(6) { grid-area: 3 / 2 / 4 / 4; margin-top: 4px; }
-  .g-next td:nth-child(7) { grid-area: 3 / 2 / 4 / 4; justify-self: end; display: flex; flex-direction: column; gap: 2px; }
+  .g-fixed { flex-wrap: wrap; }
+  .g-using { margin-left: 0 !important; flex-basis: 100%; }
+  .g-using button { width: 50px !important; font-size: 14px !important; }
+  /* the statistics behind a match: a page of its own */
+  .g-over { inset: 0; padding: 0 12px calc(var(--g-safe-bottom) + 20px); }
+  .g-overhead { padding: calc(var(--g-safe-top) + 10px) 0 10px; gap: 8px; }
+  .g-overtitle { min-width: 0; } .g-overtitle h1 { font-size: 17px; }
+  .g-overhead label { order: 1; flex-basis: 100%; min-height: 32px; }
+  .g-overhead button, .g-recent > button { min-height: 40px; min-width: 40px; }
+  .g-seg button { height: 38px; }
+  .g-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .g-box { padding: 12px 10px; }
+  .g-wide { display: none; }
+  .g-table th, .g-table td { padding: 6px 2px; font-size: 13px; } .g-table th { font-size: 10px; }
+  .g-table th:last-child, .g-table td:last-child { padding-left: 6px; }
+  .g-table .g-marks { gap: 1px; } .g-table .g-mark { width: 13px; height: 13px; border-radius: 3px; font-size: 8px; }
+  .g-strip .g-mark { width: 26px; height: 26px; }
 }

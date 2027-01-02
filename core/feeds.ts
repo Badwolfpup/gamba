@@ -16,7 +16,7 @@ export type FeedMatch = {
   sportEventStatus?: string; status?: string; statusTime?: string
   result?: { sportEventResultType?: string; home?: string | number | null; away?: string | number | null }[]
 }
-export type Draw = { drawNumber: number; regCloseTime: string; currentNetSale?: string; drawEvents: { eventNumber: number; match: FeedMatch; svenskaFolket?: Three; odds?: Three }[] }
+export type Draw = { drawNumber: number; regCloseTime: string; currentNetSale?: string; drawEvents: { eventNumber: number; match: FeedMatch; svenskaFolket?: Three; odds?: Three; startOdds?: Three }[] }
 
 export const number = (s: unknown): number | null => {
   if (s === null || s === undefined || s === '') return null
@@ -42,7 +42,9 @@ export function slateOf(draw: Draw, ownNames: Record<string, string>): Slate {
     const name = (t: string) => e.match.participants?.find((p) => p.type === t)?.name?.trim() || '?', feed: [string, string] = [name('home'), name('away')]
     return { match_idx: e.eventNumber, home: teamName(feed[0], ownNames), away: teamName(feed[1], ownNames), feed, league: leagueCode(e.match.league),
       kickoff_utc: e.match.matchStart ? new Date(e.match.matchStart).toISOString() : null,
-      folket: three(e.svenskaFolket, (x) => (x ?? 0) / 100), odds: three(e.odds, (x) => x) }
+      folket: three(e.svenskaFolket, (x) => (x ?? 0) / 100), 
+      // the opening odds until there are others
+      odds: three(e.odds?.one && e.odds.x && e.odds.two ? e.odds : e.startOdds, (x) => x) }
   })
   if (matches.length !== 13) throw new Refusal(409, `Omgången har ${matches.length} matcher, inte 13. Är den färdigpublicerad?`)
   return { date: draw.regCloseTime.slice(0, 10), draw: draw.drawNumber, closes: draw.regCloseTime, sale: number(draw.currentNetSale), matches }

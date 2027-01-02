@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, useCallback, useRef, useId } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useId } from 'react';
 import { device, onChanged, useBack, useNarrow } from './device';
+import { MatchLink, MatchStats } from './MatchStats';
 import { T, card, label as lblStyle, num as tnum, h1, h2, btn, btnPrimary, chip, sek, pctSv, kShortSv, dayMonth } from './theme';
+import { movePlace } from './move';
 
 // Both games' rounds: round chips, the week's facts, a list of every system and the selected one's detail, the Live
 // view and the editor. The same page on the computer and on the phone; under 720 px (index.css, useNarrow) the list and
@@ -53,7 +55,7 @@ interface StrykMatch {
   kickoff_utc: string | null;
   folket: Probs;
   odds: Probs;
-  blend: Probs | null;
+  blend: Probs | null;                // what the systems are built on, see prob_source
   final_result: string | null;
   unpriced: boolean;
   prob_source: string | null;
@@ -181,9 +183,9 @@ const REASON_LABEL: Record<string, string> = {
 // (the unconditioned 'yellow' set is drawn in the spike blue used by the m7h chips — easier to tell from green)
 // Group colours (speltjanst.se order: first group green, second orange). The
 // backend still names the third group 'red', but it is drawn violet (user
-// choice 2026-09-17); the U-sign is marked by a white bar under its chip.
+// choice 2026-09-17); the U-sign is marked by a bar under its chip.
 const GROUP_COLOUR: Record<string, string> = { yellow: '#3b82f6', green: '#74c06f', orange: '#f7941d', red: '#8b5cf6' };
-const U_SIGN_BAR = '6px solid #fff';
+const U_SIGN_BAR = `6px solid ${T.uBar}`;
 const SIGN_OFF = T.signOff;   // an uncovered sign chip
 const REASON_COLOUR: Record<string, string> = {
   spike: '#3b82f6', cover: '#22c55e', three_way: '#a78bfa', tactical: '#f59e0b', anti: '#22c55e', custom: '#06b6d4', math: '#06b6d4',
@@ -252,6 +254,8 @@ interface PickerState {
   autoGroups: number[];                        // group (or M) chosen by the optimiser
   autoRanges: string[];
   optMsg: string | null;
+  left?: number[]; waiting?: number | null;    // a guard on its way to another match (move.ts)
+  raised?: number[];                           // matches that raised their group's max when clicked into it
 }
 
 // Static reduction-system kinds for the custom-system picker: "R{full}-{half}-{lines}"
@@ -337,20 +341,26 @@ function WindowSlider({ total, size, offset, onChange }: {
   );
 }
 
-// Flags a match Dixon-Coles couldn't price (no training data for that league —
-// e.g. any Swedish match): its model prob is a de-margined Svenska Spel odds
-// fallback instead, and it never becomes a spike (see stryktipset_seed.py).
-function UnpricedBadge({ source }: { source: string | null }) {
+// Flags a match whose chances do not come from where the round's others do: one without odds yet (priced by the
+// model), or in a round from before 1.1.7 one the model lacked a team for (priced from the odds).
+function SourceBadge({ source }: { source: string | null }) {
+  const byModel = source === 'model';
   return (
-    <span title={`Ingen Dixon-Coles-rating: modellens sannolikhet kommer från marknaden (${source ?? 'okänd källa'})`}
+    <span title={byModel ? 'Svenska Spel har inga odds för matchen än, så chanserna kommer från modellen. Uppdatera senare.' : 'Modellen saknade laget, så chanserna kom från oddsen.'}
           style={{
             marginLeft: 6, fontSize: 10, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
             border: `1px solid ${T.amber}`, color: T.amber, verticalAlign: 'middle',
           }}>
-      ingen modell
+      {byModel ? 'inga odds' : 'ingen modell'}
     </span>
   );
 }
+
+// What a round's systems are built on: the odds, or the model in a round from before 1.1.7.
+const basis = (all: StrykMatch[]) => all.some(m => m.prob_source === 'odds')
+  ? { name: 'Odds', tip: 'Svenska Spels odds som chanser i procent, med spelbolagets marginal borttagen. Systemen räknas på dem.' }
+  : { name: 'Modell', tip: 'Modellens chanser i procent, räknade på lagens resultat. Systemen räknas på dem.' };
+const otherSource = (m: StrykMatch, all: StrykMatch[]) => m.unpriced || (m.prob_source === 'model' && all.some(x => x.prob_source === 'odds'));
 
 // "45 / 28 / 27": a match's 1 / X / 2 in whole percent (the column head says what it is)
 function triPct(p: Probs): string {
@@ -380,7 +390,8 @@ interface NextMatch {
   match_idx: number; home: string; away: string; league: string; kickoff_utc: string | null;
   folket: Record<string, number>;
   kind: string | null;                          // 'cup' | 'international' | 'unknown league'
-  unpriced: 'expected' | 'alias' | null;        // alias: unknown team in a league the model knows
+  no_odds: boolean;                             // the model prices it, if it knows the teams
+  unpriced: 'expected' | 'alias' | null;        // without odds: alias = unknown team in a league the model knows
   missing: string[];
 }
 // A name on the coupon that the user is asked about, or has answered (team; null = not yet)
@@ -393,7 +404,7 @@ interface NextJob {
 }
 interface NextPreview {
   open: boolean; reason?: string; draw?: number; coupon_date?: string; close_time?: string; seeded?: boolean;
-  started?: boolean; fixed_signs?: Record<string, string>; fixed_math?: number[];
+  started?: boolean; fixed_signs?: Record<string, string>; fixed_math?: number[]; fixed_group?: number[];
   names?: AskedName[];
   teams?: Record<string, string[]>;             // the teams to choose from per league, for the matches in `names`
   pick_signs?: Record<string, string>;
@@ -407,20 +418,26 @@ function Banner({ tone, children }: { tone: 'info' | 'warn' | 'error'; children:
     <div role={tone === 'error' ? 'alert' : undefined}
       style={{ background: { info: T.accentBg, warn: T.amberTint, error: T.badTint }[tone], border: `1px solid ${c}`, color: T.text, borderRadius: 8,
                padding: '10px 12px', fontSize: 13, lineHeight: 1.5 }}>
-      {children}
+      <div className="g-keep">{children}</div>
     </div>
   );
 }
 
-// A modal dialog over the dimmed page: a card titled by its h2 (aria-labelledby)
-export function Dialog({ title, width, onBack, children }: { title: React.ReactNode; width: number; onBack: () => void; children: React.ReactNode }) {
-  const id = useId(), narrow = useNarrow();
+// A modal dialog over the dimmed page: a card titled by its h2 (aria-labelledby).
+// `width` 'grow': as wide as its .g-grow part needs. Once `ready` it is centred, and from then on the left edge stays where it is
+// and the dialog grows to the right, over to the left only where the window ends; .g-keep keeps its text broken as it was.
+export function Dialog({ title, width, ready = false, onBack, children }: { title: React.ReactNode; width: number | 'grow'; ready?: boolean; onBack: () => void; children: React.ReactNode }) {
+  const id = useId(), narrow = useNarrow(), grow = width === 'grow';
+  const box = useRef<HTMLDivElement>(null);
+  const [first, setFirst] = useState<number | null>(null);
+  useLayoutEffect(() => { setFirst(grow && ready && !narrow ? box.current!.offsetWidth : null); }, [grow, ready, narrow]);
   useBack(true, onBack);
   return (
     <div className="g-dim" style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center',
-                  justifyContent: 'center', zIndex: 50, padding: 16 }}>
-      <div className="g-dialog" role="dialog" aria-modal="true" aria-labelledby={id}
-        style={{ ...card, border: `1px solid ${T.line}`, padding: 20, width, maxWidth: '100%', maxHeight: '94vh', overflowY: 'auto',
+                  justifyContent: first == null ? 'center' : 'flex-start', zIndex: 50, padding: 16 }}>
+      {first != null && <div style={{ flex: `0 1 calc(50% - ${first / 2}px)` }} />}
+      <div ref={box} className={grow ? 'g-dialog g-fit' : 'g-dialog'} role="dialog" aria-modal="true" aria-labelledby={id}
+        style={{ ...card, ...(first != null ? { '--g-first': `${first}px` } : {}), border: `1px solid ${T.line}`, padding: 20, width: !grow ? width : narrow ? '100%' : 'max-content', flexShrink: grow ? 0 : 1, maxWidth: '100%', maxHeight: '94vh', overflowY: 'auto',
                  boxSizing: 'border-box', color: T.text, fontFamily: T.fontBody, display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* phone: a page of its own, with the way back always in sight */}
         <div className="g-head">
@@ -450,7 +467,7 @@ function NameChoice({ n, match, teams, absent, busy, open, onOpen, onTeam, onAbs
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px' }}>
         <span style={{ fontSize: 14 }}>
           <b style={answered ? undefined : { color: T.bad }}>{n.feed}</b>
-          {n.team ? <> är <b>{n.team}</b></> : absent ? ' finns inte i resultaten, så matchen räknas från oddsen' : ''}
+          {n.team ? <> är <b>{n.team}</b></> : absent ? ' finns inte i resultaten, så omgången får vänta på oddsen' : ''}
         </span>
         <span style={{ color: T.muted, fontSize: 12 }}>match {n.match_idx}, {match}</span>
         {answered && !open && <button style={{ ...btn, marginLeft: 'auto' }} disabled={busy} aria-label={`Ändra ${n.feed}`} onClick={onOpen}>Ändra</button>}
@@ -463,7 +480,7 @@ function NameChoice({ n, match, teams, absent, busy, open, onOpen, onTeam, onAbs
             ))}
             <button style={{ ...choice, color: T.muted }} aria-expanded={all} disabled={busy} onClick={() => setAll(a => !a)}>Annat lag</button>
             <button style={{ ...choice, color: T.muted }} aria-pressed={absent} disabled={busy} onClick={() => { setAll(false); onAbsent(); }}
-              title="Till exempel ett nyuppflyttat lag. Matchen räknas då från Svenska Spels odds, och appen frågar igen nästa gång laget är med.">Laget finns inte här</button>
+              title="Till exempel ett nyuppflyttat lag. Omgången går att skapa när Svenska Spel har lagt ut odds för matchen.">Laget finns inte här</button>
           </div>
           {all && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -477,6 +494,23 @@ function NameChoice({ n, match, teams, absent, busy, open, onOpen, onTeam, onAbs
           )}
         </>
       )}
+    </div>
+  );
+}
+
+// The editor's figures against the system as it was opened; a line of its own from the start, so the panel never jumps
+function BeforeAfter({ was, now }: { was: CustomPreview; now: CustomPreview }) {
+  const rows: [string, number | null | undefined, number | null | undefined, (x: number) => string][] = [
+    ['rader', was.kept, now.kept, x => x.toLocaleString('sv-SE')], ['P(13)', was.p13, now.p13, x => pctSv(x, 3)],
+    ['garanti', was.guarantee, now.guarantee, x => pctSv(x)], ['lägst', was.min_dividend, now.min_dividend, x => sek(x)], ['median', was.median_dividend, now.median_dividend, x => sek(x)],
+  ];
+  const shown = rows.filter((r): r is [string, number, number, (x: number) => string] => r[1] != null && r[2] != null && r[3](r[1]) !== r[3](r[2]));
+  return (
+    <div role="status" className="pk-diff" style={{ ...tnum, marginTop: 6, color: T.muted }}>
+      {!shown.length ? 'Ändra ett tecken, så visas skillnaden mot systemet som det var.' : <>
+        <span style={{ color: T.text, fontWeight: 600 }}>Före → nu:</span>{' '}
+        {shown.map(([name, a, b, f], k) => <span key={name}>{k ? ' · ' : ''}{name} {f(a)} → <b style={{ color: T.text }}>{f(b)}</b></span>)}
+      </>}
     </div>
   );
 }
@@ -506,19 +540,29 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const [err, setErr] = useState<string | null>(null);
   const [job, setJob] = useState<NextJob | null>(null);
   // Signs every generated U- and P-system keeps (2026-11-01): match -> signs; a guard may be
-  // marked mathematical (M: never in a U-system group). Written into the week file on Accept.
+  // marked M (mathematical: never in a U-system group) or U (always in one). Written into the week file on Accept.
   const [fixedSigns, setFixedSigns] = useState<Record<number, string[]>>({});
   const [fixedMath, setFixedMath] = useState<number[]>([]);
-  // the sign the generated U- and P-systems start from instead of the model's likeliest one
+  const [fixedGroup, setFixedGroup] = useState<number[]>([]);
+  // the U-sign chosen for a match with U; without one the model's likeliest of its signs
   const [pickSigns, setPickSigns] = useState<Record<string, string>>({});
   // names the user says the model has no team for (this round only), the one being changed, and whether an answer was changed on a round that exists
   const [absent, setAbsent] = useState<string[]>([]);
   const [changing, setChanging] = useState<string | null>(null);
+  const [statsOf, setStatsOf] = useState<number | null>(null);   // the match whose statistics are open
   const [namesChanged, setNamesChanged] = useState(false);
+  const without = <V,>(x: Record<number, V>, idx: number) => { const out = { ...x }; delete out[idx]; return out; };
+  // M and U rule each other out; neither leaves the guard to the program
+  const toggleHow = (idx: number, how: 'M' | 'U') => {
+    const flip = (on: boolean) => (list: number[]) => on && !list.includes(idx) ? [...list, idx] : list.filter(i => i !== idx);
+    setFixedMath(flip(how === 'M')); setFixedGroup(flip(how === 'U'));
+    if (how === 'M' || fixedGroup.includes(idx)) setPickSigns(ps => without(ps, idx));
+  };
   const toggleFixed = (idx: number, o: string) => setFixedSigns(fs => {
     const cur = fs[idx] ?? [];
     const next = cur.includes(o) ? cur.filter(x => x !== o) : OUTCOMES.filter(x => x === o || cur.includes(x));
-    if (next.length < 2) setFixedMath(fm => fm.filter(i => i !== idx));
+    if (next.length < 2) { setFixedMath(fm => fm.filter(i => i !== idx)); setFixedGroup(fg => fg.filter(i => i !== idx)); }
+    setPickSigns(ps => ps[idx] && (next.length < 2 || !next.includes(ps[idx])) ? without(ps, idx) : ps);
     const out = { ...fs };
     if (next.length) out[idx] = next; else delete out[idx];
     return out;
@@ -534,6 +578,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
         if (names) return;
         setFixedSigns(Object.fromEntries(Object.entries(b.fixed_signs ?? {}).map(([i, v]) => [Number(i), OUTCOMES.filter(o => v.includes(o))])));
         setFixedMath(b.fixed_math ?? []);
+        setFixedGroup(b.fixed_group ?? []);
         setPickSigns(b.pick_signs ?? {});
       })
       .catch(e => setErr(String(e.message ?? e)));
@@ -581,12 +626,13 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const signsBody = {
     fixed_signs: Object.fromEntries(Object.entries(fixedSigns).map(([i, v]) => [i, v.join('')])),
     fixed_math: fixedMath.filter(i => (fixedSigns[i]?.length ?? 0) >= 2).sort((a, b) => a - b),
+    fixed_group: [...fixedGroup].sort((a, b) => a - b),
     pick_signs: pickSigns,
   };
   const canEditSeeded = !!p?.open && !!p.seeded && !p.started;
   const byMatch = (x: Record<string, string>) => Object.entries(x).sort((a, b) => Number(a[0]) - Number(b[0]));
-  const signsKey = (fs: Record<string, string>, fm: number[], ps: Record<string, string>) => JSON.stringify([byMatch(fs), [...fm].sort((a, b) => a - b), byMatch(ps)]);
-  const signsChanged = canEditSeeded && signsKey(signsBody.fixed_signs, signsBody.fixed_math, pickSigns) !== signsKey(p?.fixed_signs ?? {}, p?.fixed_math ?? [], p?.pick_signs ?? {});
+  const signsKey = (x: Partial<typeof signsBody>) => JSON.stringify([byMatch(x.fixed_signs ?? {}), x.fixed_math ?? [], x.fixed_group ?? [], byMatch(x.pick_signs ?? {})]);
+  const signsChanged = canEditSeeded && signsKey(signsBody) !== signsKey(p ?? {});
   const toSave = signsChanged || (canEditSeeded && namesChanged);
   const [saving, setSaving] = useState(false);
   const saveSigns = async () => {
@@ -614,7 +660,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const unanswered = names.filter(n => !n.team && !isAbsent(n));
   const nameOf = (m: NextMatch, team: string) => names.find(n => n.match_idx === m.match_idx && (n.team ?? n.feed) === team);
   const showName = (feed: string) => { setChanging(feed); requestAnimationFrame(() => document.getElementById(`namn-${feed}`)?.scrollIntoView({ block: 'center' })); };
-  const fromOdds = matches.filter(m => m.unpriced === 'expected' && !m.kind);
+  const noOdds = matches.filter(m => m.no_odds);
   const canAccept = !!p?.open && !p.seeded && !unanswered.length && !naming && !running && job?.state !== 'done';
   const exception = flagged.length > 0;
   const close = p?.close_time ? new Date(p.close_time) : null;
@@ -624,12 +670,12 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
   const busy = running || saving || naming;
 
   return (
-    <Dialog title={`Nästa omgång – ${title}`} width={960} onBack={() => { if (!busy) onClose(); }}>
+    <Dialog title={`Nästa omgång – ${title}`} width="grow" ready={!!p?.open} onBack={() => { if (!busy) onClose(); }}>
       {!p && !err && <div style={{ color: T.muted, fontSize: 13 }}>Läser den öppna omgången från Svenska Spel och de senaste resultaten…</div>}
       {p && !p.open && <div style={{ color: T.muted, fontSize: 13 }}>Ingen öppen omgång just nu.</div>}
       {p?.open && (
         <>
-          <div style={{ ...tnum, fontSize: 13, color: T.muted }}>
+          <div className="g-keep" style={{ ...tnum, fontSize: 13, color: T.muted }}>
             Omgång {p.draw} · stänger {close ? dayDateTimeSv(close) : '–'}
             {p.jackpot_text ? ` · ${p.jackpot_text}` : ''}
           </div>
@@ -642,7 +688,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
           )}
           {!p.seeded && exception && (
             <Banner tone="warn">
-              <b>{flagged.length} av 13 är cup- eller landskampsmatcher.</b> Modellen är inte byggd för sådana matcher, så hoppa helst över omgången.
+              <b>{flagged.length} av 13 är cup- eller landskampsmatcher.</b> Systemen är inte provade på sådana omgångar, så hoppa helst över den.
               <div style={{ marginTop: 4, color: T.muted }}>
                 {flagged.map(m => `${m.home} – ${m.away} (${m.league.replace(/^[A-Z]+-/, '')})`).join(' · ')}
               </div>
@@ -651,7 +697,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
           {names.length > 0 && (
             <Banner tone={unanswered.length ? 'error' : 'info'}>
               {unanswered.length ? (
-                <><b>{unanswered.length > 1 ? `Vilka lag är det här? ${unanswered.length} kvar.` : 'Vilket lag är det här?'}</b> Svenska Spel stavar inte som resultaten appen räknar på. Välj laget, så minns appen det till nästa gång.</>
+                <><b>{unanswered.length > 1 ? `Vilka lag är det här? ${unanswered.length} kvar.` : 'Vilket lag är det här?'}</b> Matchen har inga odds än, och Svenska Spel stavar inte som resultaten modellen räknar på. Välj laget, så minns appen det, eller vänta på oddsen.</>
               ) : <><b>Lagnamn du har pekat ut.</b> Stämmer något inte går det att ändra här.</>}
               <div style={{ marginTop: 8 }}>
                 {names.map(n => {
@@ -665,26 +711,21 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
               </div>
             </Banner>
           )}
-          {fromOdds.length > 0 && (
-            <div style={{ fontSize: 13, color: T.muted }}>
-              {fromOdds.length} {fromOdds.length > 1 ? 'matcher' : 'match'} prissatt från Svenska Spels odds (ingen modelldata):{' '}
-              {fromOdds.map(m => `${m.home} – ${m.away}`).join(' · ')}
+          {noOdds.length > 0 && (
+            <div className="g-keep" style={{ fontSize: 13, color: T.muted }}>
+              {noOdds.length} {noOdds.length > 1 ? 'matcher' : 'match'} har inga odds än och räknas med modellen:{' '}
+              {noOdds.map(m => `${m.home} – ${m.away}`).join(' · ')}
             </div>
           )}
-          <div style={{ overflowX: 'auto', flexShrink: 0 }}>
+          <div className="g-grow" style={{ overflowX: 'auto', flexShrink: 0 }}>
             <table className="g-cards g-next" style={{ borderCollapse: 'collapse', fontSize: 13, width: '100%' }}>
               <thead>
                 <tr>
                   <th style={th}>#</th><th style={th}>Match</th><th style={th}>Liga</th><th style={th}>Avspark</th>
                   <th style={{ ...th, textAlign: 'right' }}>Folket 1/X/2</th>
                   {(!p.seeded || canEditSeeded) && (
-                    <th style={th} title="Tecken som alla genererade U- och P-system behåller den här omgången (m7h bryr sig inte om dem). Ett tecken = spik, tre = helgardering. Två = minst en halvgardering: optimeraren får bredda den till en helgardering, aldrig smalna av den. M håller en gardering matematisk i U-systemen (utanför alla villkorsgrupper).">
+                    <th style={th} title="Tecken som alla genererade U- och P-system behåller den här omgången (m7h bryr sig inte om dem). Ett tecken = spik, tre = helgardering. Två = minst en halvgardering: optimeraren får bredda den till en helgardering, aldrig smalna av den. M håller en gardering utanför alla grupper i U-systemen, U lägger den alltid i en grupp; utan M och U väljer optimeraren.">
                       I alla U/P
-                    </th>
-                  )}
-                  {(!p.seeded || canEditSeeded) && (
-                    <th style={th} title="Tecknet som de genererade U- och P-systemen utgår från i matchen. Modellens troligaste om du inte väljer något; en spik blir då det tecknet, och en halvgardering tecknet och krysset.">
-                      Utgå från
                     </th>
                   )}
                 </tr>
@@ -703,11 +744,12 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
                               <button title={open ? 'Okänt lagnamn. Tala om vilket lag det är.' : `${n.feed}, som du har pekat ut. Klicka för att ändra.`} disabled={busy} onClick={() => showName(n.feed)}
                                 style={{ background: 'none', border: 'none', padding: '6px 0', margin: '-6px 0', font: 'inherit', cursor: 'pointer', textAlign: 'left', textUnderlineOffset: 3,
                                          color: open ? T.bad : T.text, textDecoration: open ? 'underline wavy' : 'underline dotted' }}>{t}</button>
-                            ) : t}
+                            ) : <MatchLink onOpen={() => setStatsOf(m.match_idx)}>{t}</MatchLink>}
                           </span>
                         );
                       })}
-                      {(m.unpriced === 'expected' || names.some(n => n.match_idx === m.match_idx && isAbsent(n))) && <UnpricedBadge source="ss_odds" />}
+                      {nameOf(m, m.home) && nameOf(m, m.away) && <span style={{ fontSize: 12, color: T.muted, marginLeft: 8 }}><MatchLink onOpen={() => setStatsOf(m.match_idx)}>statistik</MatchLink></span>}
+                      {m.no_odds && <SourceBadge source="model" />}
                     </td>
                     <td style={{ ...td, color: m.kind ? T.amber : T.muted }}>
                       {m.league.replace(/^[A-Z]+-/, '')}{m.kind ? ` · ${kindSv(m.kind)}` : ''}
@@ -716,10 +758,10 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
                     <td data-l="Folket" style={{ ...td, ...tnum, textAlign: 'right', color: T.muted }}>{triPct(m.folket)}</td>
                     {(!p.seeded || canEditSeeded) && (() => {
                       const set = fixedSigns[m.match_idx] ?? [];
-                      const isMath = fixedMath.includes(m.match_idx);
+                      const isMath = fixedMath.includes(m.match_idx), isGroup = fixedGroup.includes(m.match_idx);
                       return (
                         <td style={td}>
-                          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                          <div className="g-fixed" style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                             {OUTCOMES.map(o => {
                               const on = set.includes(o);
                               return (
@@ -731,27 +773,36 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
                                 </button>
                               );
                             })}
-                            {set.length >= 2 && (
-                              <label title="Matematisk: garderingen hålls utanför alla villkorsgrupper i U-systemen (utan bock får optimeraren ge den en grupp och ett U-tecken)"
-                                style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6, fontSize: 12, fontWeight: 600, color: isMath ? T.text : T.muted, cursor: 'pointer' }}>
-                                <input type="checkbox" checked={isMath} disabled={busy} style={{ accentColor: T.accent }}
-                                  onChange={() => setFixedMath(fm => isMath ? fm.filter(i => i !== m.match_idx) : [...fm, m.match_idx])} />
-                                M
-                              </label>
+                            {set.length >= 2 && (['M', 'U'] as const).map(how => {
+                              const on = how === 'M' ? isMath : isGroup;
+                              return (
+                                <label key={how} title={how === 'M' ? 'Matematisk: garderingen hålls utanför alla grupper i U-systemen' : 'Garderingen ligger alltid i en grupp i U-systemen. Välj U-tecknet bredvid, eller låt appen göra det.'}
+                                  style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6, height: 26, fontSize: 12, fontWeight: 600, color: on ? T.text : T.muted, cursor: 'pointer' }}>
+                                  <input type="checkbox" checked={on} disabled={busy} aria-label={`Match ${m.match_idx}: ${how}`} style={{ accentColor: T.accent }} onChange={() => toggleHow(m.match_idx, how)} />
+                                  {how}
+                                </label>
+                              );
+                            })}
+                            {isGroup && (
+                              <span className="g-using" style={{ display: 'flex', gap: 4, alignItems: 'center', marginLeft: 4 }}>
+                                {set.map(o => {
+                                  const on = pickSigns[m.match_idx] === o;
+                                  return (
+                                    <button key={o} onClick={() => setPickSigns(ps => on ? without(ps, m.match_idx) : { ...ps, [m.match_idx]: o })} disabled={busy}
+                                      aria-pressed={on} aria-label={`Match ${m.match_idx}: U-tecken ${o}`} title="U-tecken: tecknet som gruppens villkor räknar som rätt. Klicka igen för att låta appen välja."
+                                      style={{ width: 24, height: 24, borderRadius: 5, border: 'none', cursor: busy ? 'default' : 'pointer', fontSize: 11, fontWeight: 700,
+                                               background: on ? T.text : SIGN_OFF, color: on ? T.bg : T.muted }}>
+                                      {o}
+                                    </button>
+                                  );
+                                })}
+                                {!pickSigns[m.match_idx] && <span style={{ fontSize: 11, color: T.muted, marginLeft: 2 }}>appen väljer</span>}
+                              </span>
                             )}
                           </div>
                         </td>
                       );
                     })()}
-                    {(!p.seeded || canEditSeeded) && (
-                      <td style={td} data-l="Utgå från">
-                        <select aria-label={`Match ${m.match_idx}: tecknet systemen utgår från`} style={{ ...fieldStyle, height: 28 }} disabled={busy} value={pickSigns[m.match_idx] ?? ''}
-                          onChange={e => { const v = e.target.value; setPickSigns(ps => { const o = { ...ps }; if (v) o[m.match_idx] = v; else delete o[m.match_idx]; return o; }); }}>
-                          <option value="">modellen</option>
-                          {OUTCOMES.map(o => <option key={o} value={o}>{o}</option>)}
-                        </select>
-                      </td>
-                    )}
                   </tr>
                 ))}
               </tbody>
@@ -787,6 +838,7 @@ function NextRoundOverlay({ game, title, onClose, onSeeded }: {
           </button>
         )}
       </div>
+      {statsOf != null && <MatchStats matches={matches} at={statsOf} onMove={setStatsOf} onClose={() => setStatsOf(null)} />}
     </Dialog>
   );
 }
@@ -943,7 +995,7 @@ function LiveValueBox({ lv, couponId }: { lv: LiveValue; couponId: string }) {
 }
 // The week view's sign chips (1 X 2) for the selected system: covered signs filled in the
 // sign blue; in a U-system a guard takes its condition group's colour (GROUP_COLOUR, the
-// no-condition 'yellow' set drawn blue) and its U-sign the white bar. Where the match stands
+// no-condition 'yellow' set drawn blue) and its U-sign the bar. Where the match stands
 // now (or ended) is outlined; uncovered signs are dark with faint text.
 function SystemSigns({ pick, now, groupColour, uSign }: {
   pick: Pick | undefined; now: string | null; groupColour?: string; uSign?: string;
@@ -973,7 +1025,7 @@ function SystemSigns({ pick, now, groupColour, uSign }: {
 
 // One chip for every system (the Live view). A spike is blue; in a guarded match the covered
 // signs take `bg` (the reduction group's colour in the U-systems, the guard type's colour
-// otherwise) and the U-sign (base) carries a white bar under it. The current sign is outlined.
+// otherwise) and the U-sign (base) carries a bar under it. The current sign is outlined.
 function SignChip({ pick, bg, base, final }: { pick: Pick | undefined; bg: string; base: string | undefined; final: string | null }) {
   if (!pick) return <span style={{ color: T.faint }}>–</span>;
   const guarded = pick.outcomes.length > 1;
@@ -1041,7 +1093,7 @@ function ConditionChips({ sys, detail }: { sys: Coupon; detail: WeekDetail }) {
         </span>
       )}
       {g13 != null && (
-        <span style={chipBox} title="När gruppvillkoren håller: andelen fall där systemet har 13 rätt (viktat med modellens sannolikheter)">
+        <span style={chipBox} title="När gruppvillkoren håller: andelen fall där systemet har 13 rätt (viktat med matchernas chanser)">
           Garanti <b style={{ ...tnum, color: guaranteeColour(g13) }}>{pctSv(g13)}</b>
         </span>
       )}
@@ -1133,7 +1185,7 @@ function ConditionsPanel({ sys, detail }: { sys: Coupon; detail: WeekDetail }) {
         );
       })()}
       {cond.guarantee != null && sys.reduction && (
-        <div style={condRow} title="Viktat med modellens sannolikheter. Under 100 % bara när utdelningsgolvet stryker rader som gruppvillkoren tillåter.">
+        <div style={condRow} title="Viktat med matchernas chanser. Under 100 % bara när utdelningsgolvet stryker rader som gruppvillkoren tillåter.">
           När {groups.length ? 'gruppvillkoren håller' : 'resultatet ligger i ramen'}: 13 rätt i{' '}
           <b style={{ ...tnum, color: guaranteeColour(cond.guarantee) }}>{pctSv(cond.guarantee)} av fallen</b>
         </div>
@@ -1155,7 +1207,7 @@ function ConditionsPanel({ sys, detail }: { sys: Coupon; detail: WeekDetail }) {
 // Below that (2026-10-18, user request) "if it ended now": per tier what a row pays
 // now and each system's rows on it, then each system's winnings and net — from
 // Svenska Spel's live forecast, which counts unstarted matches as 0-0 draws.
-function LiveView({ detail, coupons, lv }: { detail: WeekDetail; coupons: Coupon[]; lv: LiveValue | null }) {
+function LiveView({ detail, coupons, lv, onStats }: { detail: WeekDetail; coupons: Coupon[]; lv: LiveValue | null; onStats: (match_idx: number) => void }) {
   const narrow = useNarrow();
   const lead = narrow ? 1 : 3;                     // the columns before the systems, after the number
   const [open, setOpen] = useState<string[]>([]);
@@ -1244,9 +1296,9 @@ function LiveView({ detail, coupons, lv }: { detail: WeekDetail; coupons: Coupon
               <tr key={m.match_idx}>
                 <td style={{ ...td, ...tnum, paddingLeft: 0, color: T.muted }}>{m.match_idx}</td>
                 <td style={{ ...td, ...(narrow ? { paddingLeft: 4, paddingRight: 6 } : {}) }}>
-                  <b>{m.home}</b>{narrow ? <br /> : ' – '}{m.away}
+                  <MatchLink onOpen={() => onStats(m.match_idx)}><b>{m.home}</b>{narrow ? <br /> : ' – '}{m.away}</MatchLink>
                   {!narrow && m.league && <span style={{ color: T.muted, fontSize: 11, marginLeft: 6 }}>{m.league}</span>}
-                  {!narrow && m.unpriced && <UnpricedBadge source={m.prob_source} />}
+                  {!narrow && otherSource(m, detail.matches) && <SourceBadge source={m.prob_source} />}
                   {narrow && <div style={{ ...tnum, fontSize: 12, color: T.muted }}><KickoffCell match={m} couponDate={detail.week.coupon_date} covered={selPicks?.get(m.match_idx)?.outcomes} /></div>}
                 </td>
                 {!narrow && <td style={{ ...td, ...tnum, color: T.muted }}>
@@ -1363,7 +1415,7 @@ function LiveView({ detail, coupons, lv }: { detail: WeekDetail; coupons: Coupon
         </tbody>
       </table>
       <p style={{ margin: '10px 0 0', fontSize: 12, color: T.muted, lineHeight: 1.5 }}>
-        Vit ram = där matchen står nu (eller resultatet). Röd cell = systemet har förlorat matchen.
+        Inramat tecken = där matchen står nu (eller resultatet). Röd cell = systemet har förlorat matchen.
         Klicka på ett systems namn för att välja det: liveresultaten blir gröna när systemet har det aktuella tecknet, röda annars.
       </p>
     </div>
@@ -1425,6 +1477,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
   const opened = useRef<PickerState | null>(null);
   if (!picker) opened.current = null; else opened.current ??= picker;
   const [pickerPreview, setPickerPreview] = useState<CustomPreview | null>(null);
+  const [pickerBase, setPickerBase] = useState<CustomPreview | null>(null);   // the figures of the system as it was opened
   const [pickerPreviewErr, setPickerPreviewErr] = useState<string | null>(null);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerErr, setPickerErr] = useState<string | null>(null);
@@ -1436,6 +1489,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
   useEffect(() => { loadDrafts(); }, [loadDrafts]);
   // The "+" overlay that previews and seeds the next round
   const [nextOpen, setNextOpen] = useState(false);
+  const [statsOf, setStatsOf] = useState<number | null>(null);   // the match whose statistics are open
 
   const loadTop = useCallback(async () => {
     const w = await fetch(`${API}/weeks?game=${game}`).then(r => r.json());
@@ -1694,10 +1748,14 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
       const next = cur == null ? PICKER_GROUPS[0] : PICKER_GROUPS[PICKER_GROUPS.indexOf(cur as typeof PICKER_GROUPS[number]) + 1];
       const group = { ...p.group };
       if (next) group[idx] = next; else delete group[idx];
-      // a new member raises the group's max by one, so a group starts out as "no condition"
-      const ranges = { ...p.ranges };
-      if (next && ranges[next]) ranges[next] = [ranges[next][0], ranges[next][1] + 1];
-      return { ...p, group, ranges, math: next ? p.math.filter(i => i !== idx) : p.math,
+      // while a system is built a new member raises the group's max by one, so a group starts out as "no condition";
+      // in one that was whole when opened the conditions are left alone
+      // ... and passing through on the way to another colour leaves that group as it was
+      const ranges = { ...p.ranges }; let raised = p.raised ?? [];
+      if (cur && ranges[cur] && raised.includes(idx)) ranges[cur] = [ranges[cur][0], ranges[cur][1] - 1];
+      raised = raised.filter(i => i !== idx);
+      if (next && ranges[next] && !pickerBase) { ranges[next] = [ranges[next][0], ranges[next][1] + 1]; raised = [...raised, idx]; }
+      return { ...p, group, ranges, raised, math: next ? p.math.filter(i => i !== idx) : p.math,
                autoGroups: p.autoGroups.filter(i => i !== idx) };
     });
   };
@@ -1739,7 +1797,14 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
       if (!p) return p;
       const cur = new Set(p.signs[idx] ?? []);
       if (cur.has(sign)) cur.delete(sign); else cur.add(sign);
-      return { ...p, signs: { ...p.signs, [idx]: OUTCOMES.filter(o => cur.has(o)) }, autoSigns: p.autoSigns.filter(i => i !== idx) };
+      const next: PickerState = { ...p, signs: { ...p.signs, [idx]: OUTCOMES.filter(o => cur.has(o)) }, autoSigns: p.autoSigns.filter(i => i !== idx),
+                                  optMsg: p.optMsg?.startsWith('flyttat') ? null : p.optMsg };
+      // only in a system that was whole when opened: one being built has no place to take over
+      if (p.kind !== 'reduced' || !pickerBase) return next;
+      const { state, moved } = movePlace(next, idx);
+      if (!moved) return state;
+      const colour = state.group[moved[1]];
+      return { ...state, optMsg: `flyttat: match ${moved[1]} har tagit match ${moved[0]}:s plats ${colour ? `i ${PICKER_GROUP_NAME[colour].toLowerCase()} grupp` : 'som M'}. Resten är orört.` };
     });
   };
 
@@ -1955,6 +2020,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
   // Live recompute for the U-system editor (debounced): rows kept, P(13), payout.
   useEffect(() => {
     setPickerPreviewErr(null);
+    if (!picker) setPickerBase(null);
     if (!picker || (picker.kind !== 'reduced' && picker.kind !== 'payout') || !selected || !detail || pickerCost == null
 ) { setPickerPreview(null); return; }
     const picks: Record<string, string[]> = {};
@@ -1971,9 +2037,9 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
           if (!r.ok) throw new Error(String((await r.json().catch(() => ({}))).detail ?? r.status));
           return r.json();
         })
-        .then((pv: CustomPreview) => setPickerPreview(pv))
+        .then((pv: CustomPreview) => { setPickerPreview(pv); if (picker === opened.current) setPickerBase(pv); })
         .catch(e => { if (e.name !== 'AbortError') { setPickerPreview(null); setPickerPreviewErr(e.message); } });
-    }, 300);
+    }, picker === opened.current ? 0 : 300);
     return () => { clearTimeout(t); ctl.abort(); };
   }, [picker, pickerGroups, pickerCost, pickerFloor, pickerCeiling, pickerMargin, selected, detail, game]);
 
@@ -2172,11 +2238,11 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
     const g = r && r.kind !== 'payout' ? c.conditions?.guarantee ?? r.guarantee ?? null : null;
     const created = scored ? null : formatCreated(c.created_at);
     return (
-      <button key={c.id} onClick={() => { setActiveSystem(c.system_type); setShown(true); if (narrow) window.scrollTo({ top: 0 }); }} aria-pressed={on}
+      <button key={c.id} onClick={() => { setActiveSystem(c.system_type); setShown(true); if (narrow) window.scrollTo({ top: 0 }); }} aria-pressed={on} className={on ? 'g-picked' : undefined}
         title={[c.is_custom ? null : c.system_label, created].filter(Boolean).join(' · ') || undefined}
         style={{ ...subRow, alignItems: 'center', minHeight: 40,
                  padding: '10px 14px', border: 'none', borderTop: `1px solid ${T.line}`, textAlign: 'left', cursor: 'pointer',
-                 background: on ? T.accentBg : 'transparent', boxShadow: on ? `inset 3px 0 0 ${T.accent}` : 'none',
+                 background: on ? T.row : 'transparent', boxShadow: on ? `inset 3px 0 0 ${T.accent}` : 'none',
                  color: T.text, font: `400 13px ${T.fontBody}` }}>
         <span style={{ minWidth: 0, whiteSpace: 'nowrap' }}>
           <b>{c.is_custom ? customLabel(c) : c.system_type}</b>
@@ -2276,7 +2342,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
 
       {(weeksData?.broken?.length ?? 0) > 0 && <Banner tone="warn">Några omgångar gick inte att läsa och har lämnats orörda: {weeksData!.broken!.join(', ')}.</Banner>}
 
-      {view === 'live' && detail && canLive && <LiveView detail={detail} coupons={liveCoupons} lv={liveValue} />}
+      {view === 'live' && detail && canLive && <LiveView detail={detail} coupons={liveCoupons} lv={liveValue} onStats={setStatsOf} />}
 
       {view === 'week' && detail && (
         <>
@@ -2473,7 +2539,9 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                           <h2 style={h2} title={stored.is_custom ? undefined : stored.system_label}>
                             {stored.is_custom ? customLabel(stored) : stored.system_type}{' '}
                             <span style={{ fontFamily: T.fontBody, fontSize: 13, fontWeight: 500, color: T.muted }}>
-                              {kindLabel(sys)} · {sys.total_rows} rader · {sek(sys.total_cost)}
+                              {kindLabel(sys)} · {red
+                                ? <span title="Raderna som spelas / alla rader om tecknen spelades matematiskt">{sys.total_rows.toLocaleString('sv-SE')} / {red.frame_rows.toLocaleString('sv-SE')} rader</span>
+                                : <>{sys.total_rows} rader · {sek(sys.total_cost)}</>}
                             </span>
                             {isPreview && <span style={{ fontFamily: T.fontBody, fontSize: 12, fontWeight: 600, color: T.amber, marginLeft: 8 }}>förhandsvisning, inte sparad</span>}
                           </h2>
@@ -2541,7 +2609,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                             <>
                               <button onClick={refreshFolket} disabled={refreshBusy || roundStarted}
                                 title={roundStarted ? 'Omgången har startat, så folket är slutligt'
-                                  : 'Hämta folket, odds, pott och de senaste resultaten, träna modellen och bygg om de genererade system som inte är spelade. Egna och spelade system lämnas orörda.'}
+                                  : 'Hämta folket, odds, pott och de senaste resultaten och bygg om de genererade system som inte är spelade. Egna och spelade system lämnas orörda.'}
                                 style={{ ...btn, ...(roundStarted ? frozenStyle : {}) }}>
                                 {refreshBusy ? 'uppdaterar…' : '↻ Uppdatera'}
                               </button>
@@ -2568,7 +2636,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                               <th style={th}>{scored ? 'Resultat' : 'Avspark'}</th>
                               <th style={th}>Tecken</th>
                               <th style={th}>Folket 1/X/2</th>
-                              <th style={th}>Modell 1/X/2</th>
+                              <th style={th} title={basis(detail.matches).tip}>{basis(detail.matches).name} 1/X/2</th>
                               <th style={{ ...th, textAlign: 'right', paddingRight: 16 }}>Utfall</th>
                             </tr>
                           </thead>
@@ -2583,8 +2651,8 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                                 <tr key={m.match_idx}>
                                   <td style={{ ...td, ...tnum, color: T.muted, paddingLeft: 16 }}>{m.match_idx}</td>
                                   <td style={td}>
-                                    <b>{m.home}</b> – {m.away}
-                                    {m.unpriced && <UnpricedBadge source={m.prob_source} />}
+                                    <MatchLink onOpen={() => setStatsOf(m.match_idx)}><b>{m.home}</b> – {m.away}</MatchLink>
+                                    {otherSource(m, detail.matches) && <SourceBadge source={m.prob_source} />}
                                     {m.league && <div style={{ fontSize: 11, color: T.muted }}>{m.league}</div>}
                                   </td>
                                   <td style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>
@@ -2595,7 +2663,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                                       groupColour={isU ? GROUP_COLOUR[group?.colour ?? 'yellow'] : undefined} />
                                   </td>
                                   <td data-l="Folket" style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{tri(m.folket)}</td>
-                                  <td data-l="Modell" style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{m.blend ? tri(m.blend) : '–'}</td>
+                                  <td data-l={basis(detail.matches).name} style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{m.blend ? tri(m.blend) : '–'}</td>
                                   <td style={{ ...td, textAlign: 'right', paddingRight: 16, fontWeight: 700, color: hit ? T.good : T.bad }}>
                                     {hit == null ? '' : hit ? 'träff' : 'miss'}
                                   </td>
@@ -2609,9 +2677,9 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                         {isU ? <>
                           Blått = spik eller gardering utan villkor;{' '}
                           <span style={{ color: GROUP_COLOUR.green }}>grön</span>, <span style={{ color: GROUP_COLOUR.orange }}>orange</span> och{' '}
-                          <span style={{ color: GROUP_COLOUR.red }}>violett</span> = villkorsgrupperna, vit list under = U-tecknet.
+                          <span style={{ color: GROUP_COLOUR.red }}>violett</span> = villkorsgrupperna, list under = U-tecknet.
                         </> : 'Blått = systemets tecken.'}
-                        {' '}Vit ram = resultatet (eller ställningen just nu). En egen kolumn säger träff eller miss, så färgen bär aldrig informationen ensam.
+                        {' '}Inramat tecken = resultatet (eller ställningen just nu). En egen kolumn säger träff eller miss, så färgen bär aldrig informationen ensam.
                       </p>
                     </div>
 
@@ -2851,7 +2919,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                       <th style={{ ...pickerTh, paddingLeft: 0 }}>#</th>
                       <th style={pickerTh}>Match</th>
                       <th style={pickerTh}>Avspark</th>
-                      <th style={pickerTh}>Modell 1/X/2</th>
+                      <th style={pickerTh} title={basis(detail.matches).tip}>{basis(detail.matches).name} 1/X/2</th>
                       <th style={pickerTh}>Folket 1/X/2</th>
                       <th style={pickerTh}>Tecken</th>
                       {picker.kind === 'reduced' && <th style={pickerTh}>Grupp / U-tecken</th>}
@@ -2872,14 +2940,14 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                     <tr key={m.match_idx}>
                       <td style={{ ...td, ...tnum, paddingLeft: 0, color: T.muted }}>{m.match_idx}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                        <b>{m.home}</b> – {m.away}
+                        <MatchLink onOpen={() => setStatsOf(m.match_idx)}><b>{m.home}</b> – {m.away}</MatchLink>
                         {m.league && <span className="g-league" style={{ color: T.muted, fontSize: 11, marginLeft: 6 }}>{m.league}</span>}
-                        {m.unpriced && <UnpricedBadge source={m.prob_source} />}
+                        {otherSource(m, detail.matches) && <SourceBadge source={m.prob_source} />}
                       </td>
                       <td style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>
                         <KickoffCell match={m} couponDate={detail.week.coupon_date} covered={covered.join('')} />
                       </td>
-                      <td data-l="Modell" style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{m.blend ? triPct(m.blend) : '–'}</td>
+                      <td data-l={basis(detail.matches).name} style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{m.blend ? triPct(m.blend) : '–'}</td>
                       <td data-l="Folket" style={{ ...td, ...tnum, whiteSpace: 'nowrap', color: T.muted }}>{triPct(m.folket)}</td>
                       <td style={{ ...td, whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'flex', gap: 4 }}>
@@ -3039,7 +3107,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                     </button>
                   </div>
                   {/* fixed slots (pk-*: a min-height on wide screens, index.css) so the panel keeps one height and its text stays put */}
-                  <div className="pk-msg" role="status" style={{ fontSize: 12, color: picker.optMsg?.startsWith('optimerat') ? T.good : T.amber }}>{picker.optMsg}</div>
+                  <div className="pk-msg" role="status" style={{ fontSize: 12, color: picker.optMsg?.match(/^(optimerat|flyttat)/) ? T.good : T.amber }}>{picker.optMsg}</div>
                   <div className="pk-groups" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {pickerGroups.length === 0 && (
                     <div style={{ color: T.muted }}>{narrow ? 'Tryck på U på en garderad match för att lägga den i en villkorsgrupp.' : 'Klicka på "?" på en garderad match för att lägga den i en villkorsgrupp.'}</div>
@@ -3085,7 +3153,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                           )}
                           {' · '}P(13) <b>{pctSv(pickerPreview.p13, 3)}</b>
                           <span style={{ color: T.muted }}> (ramen {pctSv(pickerPreview.p13_frame, 3)})</span></div>
-                        <div className="pk-line" title={pickerPreview.guarantee != null ? 'Modellviktat. Under 100 % bara när lägsta utdelningen stryker rader som dina villkor tillåter.' : undefined}>
+                        <div className="pk-line" title={pickerPreview.guarantee != null ? 'Viktat med matchernas chanser. Under 100 % bara när lägsta utdelningen stryker rader som dina villkor tillåter.' : undefined}>
                           {pickerPreview.guarantee != null && <>
                             När villkoren håller: 13 rätt i{' '}
                             <b style={{ color: guaranteeColour(pickerPreview.guarantee) }}>{pctSv(pickerPreview.guarantee)} av fallen</b>
@@ -3095,7 +3163,8 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                         <div style={tnum}>Beräknad 13-rättsutdelning: lägst <b>{sek(pickerPreview.min_dividend)}</b>
                           {' · '}median <b>{sek(pickerPreview.median_dividend)}</b>
                           {' · '}högst <b>{sek(pickerPreview.max_dividend)}</b></div>
-                        <div style={{ color: T.muted, fontSize: 11 }}>Uppskattning från veckans pott och folket; P(13) är modellens bild.</div>
+                        <div style={{ color: T.muted, fontSize: 11 }}>Uppskattning från veckans pott och folket; P(13) räknas på matchernas chanser.</div>
+                        {pickerBase && opened.current?.kind === picker.kind && <BeforeAfter was={pickerBase} now={pickerPreview} />}
                       </>
                     ) : (
                       <span style={{ color: T.muted }}>{pickerCost == null ? `${pickerRowsSoFarText ?? ''}. Välj minst ett tecken per match.` : 'räknar…'}</span>
@@ -3139,7 +3208,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                     </button>
                   </div>
                   {/* fixed slots (pk-*: a min-height on wide screens, index.css) so the panel keeps one height and its text stays put */}
-                  <div className="pk-msg" role="status" style={{ fontSize: 12, color: picker.optMsg?.startsWith('optimerat') ? T.good : T.amber }}>{picker.optMsg}</div>
+                  <div className="pk-msg" role="status" style={{ fontSize: 12, color: picker.optMsg?.match(/^(optimerat|flyttat)/) ? T.good : T.amber }}>{picker.optMsg}</div>
                   <div className="pk-stats-p" style={{ borderTop: `1px solid ${T.line}`, paddingTop: 10 }}>
                     {pickerPreviewErr ? (
                       <span role="alert" style={{ color: T.bad }}>{pickerPreviewErr}</span>
@@ -3161,8 +3230,9 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
                         )}
                         <div style={{ color: T.muted, fontSize: 11 }}>
                           13 rätt när resultatet ligger inom dina tecken och raden ger minst gränsen{pickerPreview.ceiling_cut != null ? ' och högst den övre gränsen' : ''}.
-                          {' '}Uppskattning från veckans pott och folket; P(13) är modellens bild.
+                          {' '}Uppskattning från veckans pott och folket; P(13) räknas på matchernas chanser.
                         </div>
+                        {pickerBase && opened.current?.kind === picker.kind && <BeforeAfter was={pickerBase} now={pickerPreview} />}
                         <div className="pk-trim">
                         {(pickerPreview.trimmed ?? 0) > 0 && (() => {
                           const all = pickerPreview.above_cut ?? 0, cap = Number(picker.cap);
@@ -3303,6 +3373,7 @@ export default function Stryktipset({ game = 'stryktipset' }: { game?: Game }) {
           )}
         </>
       )}
+      {statsOf != null && detail && <MatchStats matches={detail.matches} at={statsOf} onMove={setStatsOf} onClose={() => setStatsOf(null)} />}
     </div>
   );
 }

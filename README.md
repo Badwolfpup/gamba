@@ -23,11 +23,13 @@ costs 1 krona. A *system* is a set of rows that covers more than one outcome in 
 
 ## What it does
 
-- **Works out the chances.** A model is trained on the results of 17 leagues and gives every match its chances for 1, X and 2.
+- **Works out the chances.** Svenska Spel's odds, with the bookmaker's margin removed, give every match its chances for 1, X and 2.
 - **Builds systems.** Seven for each round, from 128 to about 1,000 rows. They weigh the chance of 13 right against what the
   row is expected to pay.
 - **Lets you build your own.** Set what you are sure about and let the app optimise the rest, with groups, conditions, a
   guarantee and a lowest payout.
+- **Shows what lies behind each match.** League table, form, recent matches and earlier meetings, home and away, with goals, red
+  cards and statistics for every match.
 - **Follows the round.** Live scores, what each system still has left, and what it would pay if everything ended now.
 - **Checks the result and keeps statistics**, so you can see how close the systems really come.
 
@@ -47,35 +49,38 @@ The app never places a bet. It makes a file with the rows, which you upload to S
 **Android 8 or later:** open the file on the phone. The app isn't in Google Play, so Android asks whether your browser may
 install apps. The app tells you when there is a new version.
 
-The first time, the app fetches the results that the model needs. To pair the phone with the computer, *Inställningar*
+The first time, the app fetches the results behind the match statistics and its own model. To pair the phone with the computer, *Inställningar*
 (Settings) on the computer shows a code for the phone to scan. They sync over the home network, encrypted, with no account
 and no server.
 
 ## What it can't handle
 
-Most rounds work straight away. Sometimes Svenska Spel spells a team in a way the results don't. The app then asks which team it
-is, with the closest names first, and remembers the answer. If the team isn't in the results at all, that match is worked out from
-the odds instead.
+Most rounds work straight away. If a match has no odds yet, the app's own model works it out. If Svenska Spel spells a team in a
+way the results don't, the app then asks which team it is, with the closest names first, and remembers the answer.
 
-Unusual rounds, with many cup ties, internationals or leagues the model doesn't follow, can turn out poorly or not work at all.
+The systems haven't been tested on rounds with many cup ties or internationals, so the app advises against those.
 And if Svenska Spel or football-data.co.uk rebuild their pages, a new version of the app may be needed.
 
 ## Where the data comes from
 
 - **Match results:** [football-data.co.uk](https://www.football-data.co.uk/). This season and the three before it.
 - **Rounds, the public's picks, odds, live scores and payouts:** Svenska Spel's open game pages.
+- **Cup ties, goals, cards and match statistics:** ESPN's open pages.
 - **Corrected team names:** [`lagnamn.json`](lagnamn.json) here, so that a name put right reaches every app.
 
 Every installation fetches the data itself, straight from there. No results or rounds are stored here or in the installers.
-Gamba is an independent hobby project with no connection to Svenska Spel or football-data.co.uk. If you represent either of
+Gamba is an independent hobby project with no connection to Svenska Spel, football-data.co.uk or ESPN. If you represent either of
 them and have concerns, open an issue here and I will correct or remove it.
 
 ## How it works
 
-**The model** is a Dixon-Coles model: each team's strength in attack and defence is estimated from the results, with the
-most weight on the latest, and the home advantage is estimated per league. It is trained inside the app, on the phone too,
-every time a round is created or updated. Matches with teams outside the leagues get their chances from the odds, with the
-bookmaker's margin removed.
+**The chances** come from Svenska Spel's odds with the bookmaker's margin removed. Replaying 191 old rounds, that gave all seven
+systems a better chance of 13 right than the app's own model did.
+
+**The model** steps in for a match without odds. It is a Dixon-Coles model: each team's strength in attack and defence is
+estimated from the results of 17 leagues, with the most weight on the latest, and the home advantage is estimated per league. It
+is trained inside the app, on the phone too, every time a round is created or updated, and what it says is saved with the round,
+so that odds and model can be compared afterwards.
 
 **The payout** is estimated from the public's picks and the expected turnover: how many others are likely to have the same row?
 

@@ -15,7 +15,7 @@ type Rank = [number, number, number, number]
 
 export type OptimiseOptions = {
   floor?: number | null; ceiling?: number | null; undecided?: number[]; minGuarantee?: number | null
-  noSpike?: number[]; noGroup?: Iterable<number>; rules?: Rules | null
+  noSpike?: number[]; noGroup?: Iterable<number>; mustGroup?: Set<number>; rules?: Rules | null
 }
 export type OptimiseResult =
   | { fits: true; frame: Frame; groups: Group[]; stats: CustomStats; placed: Record<string, Colour | null> }
@@ -127,9 +127,11 @@ export function optimiseCustom(matches: MatchInput[], pool: Pool, fixed: Frame, 
     for (const [i, s] of assign) if (s > nUser) autos[s - nUser - 1].push(i); else if (s > 0) g[openUser[s - 1]].push(i)
     return { user: g, autos: autos.filter((a) => a.length) }
   }
-  const slot = new Int8Array(13)
+  const slot = new Int8Array(13), must = [...(o.mustGroup ?? [])]
   const evaluate = (lv: Levels, assign: Placement, g = minG): State | null => {
     const m = members(assign), lists = [...m.user, ...m.autos]
+    // a guard that must lie in a group needs company there; alone only while it is the only guard, which growing the frame mends
+    if (assign.size > 1 && must.some((i) => !lists.some((x) => x.length > 1 && x.includes(i)))) return null
     if (rules && lists.some((x, k) => x.length > Math.max(rules.max_group, user[k]?.matches.length ?? 0))) return null
     const f = foldOf(lv)
     if (!f) return null

@@ -11,8 +11,11 @@ export type Live = { state: string; description: string | null; detail: string |
 export type RoundMatch = {
   match_idx: number; home: string; away: string; league: string; kickoff_utc: string | null
   folket: Probs; odds: Odds
-  /** The probabilities the systems are built on; `unpriced`: from the odds, since the model lacks a team. */
+  /** The probabilities the systems are built on. `prob_source`: 'odds' (Svenska Spel's), or 'model' where there are none yet.
+   *  Before 1.1.7 the model came first, and 'ss_odds' with `unpriced` was a match it lacked a team for. */
   model: Probs; unpriced: boolean; prob_source: string
+  /** What the model says; null where it lacks a team. Never shown: test/jamfor.ts builds the systems on it afterwards, to compare. */
+  own?: Probs | null
   live: Live | null
 }
 export type Pool = PoolJson & {
@@ -45,7 +48,9 @@ export type Round = {
   /** When the generated systems were last built; the unlocked ones move as one set. */
   generated_at: string | null
   matches: RoundMatch[]; pool: Pool
-  fixed_signs: Record<string, string>; fixed_math: number[]; pick_signs: Record<string, Sign>
+  fixed_signs: Record<string, string>; fixed_math: number[]
+  /** Guards that must lie in a group of the U-systems (since 1.2.0), and the U-sign chosen for them. */
+  fixed_group?: number[]; pick_signs: Record<string, Sign>
   result: { row: string; dividends: Dividends; at: string } | null
   turnover: number | null
   coupons: Coupon[]; drafts: Draft[]

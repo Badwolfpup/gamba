@@ -32,7 +32,8 @@ export function fit(m: Matches): Model {
       else if (x === 0 && y === 1) { t = 1 + eh * rho; dr = eh; dh = eh * rho }
       else if (x === 1 && y === 0) { t = 1 + ea * rho; dr = ea; da = ea * rho }
       else if (x === 1 && y === 1) { t = 1 - rho; dr = -1 }
-      if (t < 1e-10) t = 1e-10
+      // outside the formula's range (a correction factor of 0 or less): the line search takes a shorter step
+      if (!(t > 0)) return Infinity
       nll -= w[i] * (HG[i] * lh - eh + AG[i] * la - ea + Math.log(t))
       const gh = -w[i] * (HG[i] - eh + dh / t), ga = -w[i] * (AG[i] - ea + da / t)
       g[0] -= (w[i] * dr) / t; g[1] += gh + ga; g[l] += gh

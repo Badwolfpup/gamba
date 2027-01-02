@@ -3,10 +3,14 @@ import type { FeedMatch } from './feeds'
 import shared from '../lagnamn.json'
 import namn from './namn.json'
 
-type Names = { other: Record<string, string>; league: Record<string, string>; csv: Record<string, string>; codes: Record<string, string> }
+type Names = { other: Record<string, string>; league: Record<string, string>; csv: Record<string, string>; codes: Record<string, string>; extra: Record<string, string>; espn: Record<string, string> }
 const N = namn as Names
 /** League -> football-data's file code, in the model's order. */
 export const LEAGUE_FILES = Object.entries(N.codes)
+/** Leagues outside the model that the match statistics know: their files at football-data. */
+export const EXTRA_FILES = N.extra
+/** League -> ESPN's code. */
+export const ESPN = N.espn
 export const TRAINED = new Set(LEAGUE_FILES.map(([l]) => l))
 /** Svenska Spel's name -> the model's: lagnamn.json as it was when the app was built, then as it is on GitHub now. */
 let alias: Record<string, string> = shared.alias

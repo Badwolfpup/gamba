@@ -11,9 +11,11 @@ const ask = async (method: string, path: string, body?: unknown) => { const u = 
 const T = performance.now(), secs = () => `${((performance.now() - T) / 1000).toFixed(1)} s`
 const game = process.argv[3] ?? 'stryktipset', G = `game=${game}`
 const p = await ask('GET', `next?${G}`)
-check('nästa omgång läses', p.open, `${p.coupon_date}, prissatta ${13 - p.unpriced}, flaggade ${p.flagged}, okända ${p.matches?.filter((m: any) => m.unpriced === 'alias').flatMap((m: any) => m.missing)} ${secs()}`)
+check('nästa omgång läses', p.open, `${p.coupon_date}, utan odds ${p.matches?.filter((m: any) => m.no_odds).length}, flaggade ${p.flagged}, okända ${p.matches?.filter((m: any) => m.unpriced === 'alias').flatMap((m: any) => m.missing)} ${secs()}`)
 const s0 = await app.results.status(); check('resultat', !!s0.max_date, s0.max_date)
-const j = await ask('POST', `next/seed?${G}`, { draw: p.draw, exception: p.flagged > 0, fixed_signs: { 3: '1X' }, fixed_math: [3] })
+const signs = { fixed_signs: { 3: '1X', 5: '12' }, fixed_math: [3], fixed_group: [5], pick_signs: { 5: '2' } }, seed = (x: object) => ask('POST', `next/seed?${G}`, { draw: p.draw, exception: p.flagged > 0, ...signs, ...x })
+for (const [what, x] of Object.entries({ 'både M och U': { fixed_group: [3, 5] }, 'U på en spik': { fixed_group: [4, 5], fixed_signs: { ...signs.fixed_signs, 4: '1' } }, 'U-tecken utanför tecknen': { pick_signs: { 5: 'X' } }, 'U-tecken utan U': { pick_signs: { 3: '1', 5: '2' } } })) { const e = await seed(x); check(`${what} går inte`, e.status === 400, e.detail) }
+const j = await seed({})
 check('bygget börjar', j.state === 'running', j.detail)
 check('bara ett bygge åt gången', (await ask('POST', `next/seed?${G}`, { draw: p.draw, exception: true })).status === 409)
 let st = j; const steps = new Set<string>()
@@ -21,8 +23,13 @@ while (st.state === 'running') { await new Promise((r) => setTimeout(r, 100)); s
 check('omgången byggd', st.state === 'done', `${st.error ?? ''} ${secs()} ${[...steps].at(-1)}`)
 const W = `week/${p.coupon_date}`, week = () => ask('GET', `${W}?${G}`)
 let w = await week()
+const seeded = await app.store.get(game as 'stryktipset', p.coupon_date), noOdds = p.matches.filter((m: any) => m.no_odds).length
+check('chanserna kommer från oddsen, modellens sparas bredvid', seeded.matches.filter((m) => m.prob_source === 'odds' && !m.unpriced).length === 13 - noOdds && seeded.matches.some((m) => m.own && m.own[1] !== m.model[1]), `${seeded.matches.filter((m) => m.own).length} matcher med modell`)
+check('modellens siffror lämnar inte omgången', w.matches.every((m: any) => !('own' in m)))
 check('sju system', w.coupons.length === 7, w.coupons.map((c: any) => `${c.system_type} ${c.total_rows} rader ${c.reduction ? `${Math.round(c.reduction.min_dividend / 1000)}k ${(c.reduction.p13 * 100).toFixed(3)} % g ${c.reduction.guarantee?.toFixed(2) ?? '-'}` : ''}`).join(' | '))
 check('omgångens tecken finns i alla U och P', w.coupons.filter((c: any) => c.reduction).every((c: any) => c.picks[2].outcomes.includes('1X') || c.picks[2].outcomes === '1X2'))
+const inGroup = (c: any, i: number) => c.reduction.groups.find((g: any) => g.n > 1 && g.matches.includes(i))
+check('U ligger i en grupp med sitt U-tecken, M i ingen', w.coupons.filter((c: any) => c.reduction?.kind === 'reduced').every((c: any) => inGroup(c, 5)?.base[5] === '2' && !inGroup(c, 3)))
 const u500 = w.coupons.find((c: any) => c.system_type === 'u500'), u200 = w.coupons.find((c: any) => c.system_type === 'u200')
 check('spelad', (await ask('PUT', `coupon/${u500.id}/lock`, { locked: true })).locked)
 check('spelad går inte att bygga om', (await ask('POST', `${W}/reduce/apply?${G}`, { system: 'u500', floor: 20000 })).status === 400)
@@ -32,9 +39,16 @@ check('äldre förhandsvisning avbryts', a1.status === 409, a1.detail); check('n
 const ap = await ask('POST', `${W}/reduce/apply?${G}`, { system: 'u200', floor: 10000, min_guarantee: 0.9, min_spikes: 3, ceiling_x: 0, max_spikes: 6 })
 check('reglagen sparas', ap.ok, `${ap.rows} rader`)
 check('omöjligt val ger ett begripligt fel', (await ask('GET', `${W}/reduce?${G}&system=u200&floor=20000&min_guarantee=0.9&max_spikes=2`)).status === 400, (await ask('GET', `${W}/reduce?${G}&system=u200&floor=20000&min_guarantee=0.9&max_spikes=2`)).detail)
-const opt = await ask('POST', `${W}/custom/optimise?${G}`, { picks: { 1: ['1'], 4: ['1', 'X'] }, groups: [], cap: 300, floor: 30000, undecided: [4], min_guarantee: 0.9, min_spikes: 3, max_spikes: null, ceiling: null })
-check('Optimera i editorn', opt.fits === true, opt.fits ? `${opt.stats.kept} rader, ${(opt.stats.p13 * 100).toFixed(3)} %` : opt.reason ?? opt.detail)
-const own = { name: 'U-prov', kind: 'reduced', picks: opt.frame, groups: opt.groups, floor: 30000, min_guarantee: 0.9 }
+// what a live round can hold changes with its odds: ask for less until it fits, and a no must say how near it came
+let opt: any, floor = 0; const tried: string[] = []
+for (floor of [30000, 20000, 10000, 5000]) {
+  opt = await ask('POST', `${W}/custom/optimise?${G}`, { picks: { 1: ['1'], 4: ['1', 'X'] }, groups: [], cap: 300, floor, undecided: [4], min_guarantee: 0.9, min_spikes: 3, max_spikes: null, ceiling: null })
+  if (opt.fits) break
+  tried.push(`${floor}: ${opt.reason} ${opt.best_guarantee?.toFixed(3)}`)
+}
+check('ett nej säger hur nära det var', tried.every((x) => /guarantee 0\.[1-8]/.test(x)), tried.join(', '))
+check('Optimera i editorn', opt.fits === true && opt.stats.guarantee >= 0.9, opt.fits ? `${floor} kr, ${opt.stats.kept} rader, ${(opt.stats.p13 * 100).toFixed(3)} %` : opt.reason ?? opt.detail)
+const own = { name: 'U-prov', kind: 'reduced', picks: opt.frame, groups: opt.groups, floor, min_guarantee: 0.9 }
 const pv = await ask('POST', `${W}/custom/preview?${G}`, own); check('förhandsvisning stämmer med optimeringen', pv.kept === opt.stats?.kept)
 const c1 = await ask('POST', `${W}/custom?${G}`, own); check('eget system sparas', c1.ok && c1.total_rows === pv.kept, c1.detail)
 check('samma namn går inte', (await ask('POST', `${W}/custom?${G}`, own)).status === 400)

@@ -31,7 +31,7 @@ function week(r: Round) {
     week: { coupon_date: r.date, status: r.result ? 'scored' : 'pending', result_row: r.result?.row ?? null, notes: r.notes, draw: r.draw, closes: r.closes, folket_refreshed_at: r.folket_at,
       dividends: Object.fromEntries(TIERS.map((t) => [t, d?.[t] ?? null])), turnover: r.turnover, row_now: now.row, row_projection: now.projection,
       turnover_est: r.pool.turnover_est ?? null, turnover_rule: r.pool.turnover_rule ?? null, pick_signs: r.pick_signs },
-    matches: r.matches.map(({ model, ...m }) => ({ ...m, dc: m.prob_source === 'model' ? model : null, glm: null, blend: model, final_result: r.result?.row[m.match_idx - 1] ?? null })),
+    matches: r.matches.map(({ model, own: _, ...m }) => ({ ...m, blend: model, final_result: r.result?.row[m.match_idx - 1] ?? null })),
     coupons: [...r.coupons].sort((a, b) => a.cost - b.cost).map((c) => couponOut(r, c)),
   }
 }
@@ -61,11 +61,16 @@ function summary(rounds: Round[], kind: string) {
 }
 
 function roundSigns(b: Partial<RoundSigns>): RoundSigns {
-  const f = signsOf(b.fixed_signs ?? {}, false), math = [...new Set((b.fixed_math ?? []).map(Number))].sort((x, y) => x - y)
+  const f = signsOf(b.fixed_signs ?? {}, false), nums = (x?: number[]) => [...new Set((x ?? []).map(Number))].sort((x, y) => x - y)
+  const math = nums(b.fixed_math), group = nums(b.fixed_group)
   for (const i of math) if ((f[i] ?? '').length < 2) throw new Refusal(400, `Match ${i}: en matematisk gardering behöver två eller tre tecken.`)
+  for (const i of group) {
+    if ((f[i] ?? '').length < 2) throw new Refusal(400, `Match ${i}: U behöver två eller tre tecken.`)
+    if (math.includes(i)) throw new Refusal(400, `Match ${i} kan inte ha både M och U.`)
+  }
   const picks = signsOf(b.pick_signs ?? {}, false)
-  if (Object.values(picks).some((s) => s.length !== 1)) throw new Refusal(400, 'Systemen kan bara utgå från ett tecken per match.')
-  return { fixed_signs: Object.fromEntries(Object.entries(f)), fixed_math: math, pick_signs: Object.fromEntries(Object.entries(picks)) as Record<string, Sign> }
+  for (const [i, s] of Object.entries(picks)) if (s.length !== 1 || !group.includes(Number(i)) || !f[Number(i)].includes(s)) throw new Refusal(400, `Match ${i}: U-tecknet ska vara ett av matchens tecken, med U ibockat.`)
+  return { fixed_signs: Object.fromEntries(Object.entries(f)), fixed_math: math, fixed_group: group, pick_signs: Object.fromEntries(Object.entries(picks)) as Record<string, Sign> }
 }
 const open = (r: Round) => { if (r.result) throw new Refusal(400, 'Omgången är redan rättad.'); if (started(r)) throw new Refusal(400, 'Omgången har startat, så systemen är låsta.') }
 const unlocked = (c: Coupon) => { if (c.locked) throw new Refusal(400, `${c.system} är markerat som spelat. Ta bort markeringen först.`) }
@@ -78,7 +83,7 @@ async function rebuilt(app: App, r: Round, s: SliderSettings) {
   if (p ? !(s.floor > 0) : !(s.floor >= 0)) throw new Refusal(400, 'Ett P-system behöver en lägsta utdelning.')
   if (s.ceiling_x && s.ceiling_x < 2) throw new Refusal(400, 'Högsta utdelningen måste vara minst dubbla den lägsta.')
   return app.host.run({ kind: 'system', system: s.system, game: r.game, pool: r.pool, matches: inputs(r, true),
-    options: { fixed: fixedOf(r), fixedMath: r.fixed_math, floor: s.floor, minGuarantee: s.min_guarantee ?? undefined, minSpikes: s.min_spikes ?? MIN_SPIKES, maxSpikes: s.max_spikes, ceilingX: s.ceiling_x || null } }, 'systemet')
+    options: { fixed: fixedOf(r), fixedMath: r.fixed_math, fixedGroup: r.fixed_group, floor: s.floor, minGuarantee: s.min_guarantee ?? undefined, minSpikes: s.min_spikes ?? MIN_SPIKES, maxSpikes: s.max_spikes, ceilingX: s.ceiling_x || null } }, 'systemet')
 }
 const draftIn = (b: Partial<Draft>) => {
   const name = String(b.name ?? '').trim().slice(0, 100)
@@ -104,6 +109,12 @@ async function route(app: App, q: Request): Promise<Response> {
       if (parts[2] === 'status') return ok(app.jobs[game] ?? { state: 'idle' })
       try { return ok({ ...(await app.preview(game)), job: app.jobs[game] ?? null }) } catch (e) { if (e instanceof Refusal && e.status === 404) return ok({ open: false, reason: e.message }); throw e }
     case 'POST next': return ok(await app.open(game, Number(B.draw), !!B.exception, roundSigns(B), Array.isArray(B.absent) ? (B.absent as unknown[]).map(String) : []))
+    case 'GET stats': {
+      const s = (k: string) => q.query.get(k) ?? ''
+      if (parts[2] !== 'match') return ok(await app.stats(s('league'), s('home'), s('away')))
+      if (!/^[a-z0-9._]+$/.test(s('slug')) || !/^\d+$/.test(s('id'))) throw new Refusal(400, 'Okänd match.')
+      return ok(await app.espn.detail(s('slug'), s('id')))
+    }
     case 'GET names': return ok((await app.names.get()).names)
     case 'PUT names': {
       const { name, team } = B as unknown as { name: string; team: string | null }, names = { ...(await app.names.get()).names }

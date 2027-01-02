@@ -12,7 +12,8 @@ const FLOOR_STEP = 0.8, FLOOR_MIN = 1000
 export const SEARCH = { seed: 20261011, runs: 16, moves: 40_000, probe: 12_000, pRuns: 6, pMoves: 40_000 }
 const HOT = 0.3, COLD = 0.003, GROUPS = 3
 
-export type RoundSigns = { fixed?: Frame | null; fixedMath?: number[] | null }
+/** `fixedMath`: guards kept out of every group. `fixedGroup`: guards that must lie in one. */
+export type RoundSigns = { fixed?: Frame | null; fixedMath?: number[] | null; fixedGroup?: number[] | null }
 export type UOptions = RoundSigns & { floor?: number | null; minGuarantee?: number | null; minSpikes?: number | null; maxSpikes?: number | null; ceilingX?: number | null; search?: boolean }
 export type USystem = {
   kind: 'reduced'; system: string; cap: number; frame: Frame; picks: ReturnType<typeof framePicks>; groups: Group[]; stats: CustomStats
@@ -54,7 +55,7 @@ class Search {
   private readonly slot = new Int8Array(13)
 
   constructor(readonly matches: MatchInput[], pool: Pool, readonly cap: number, floor: number, ceiling: number | null, readonly minG: number | null,
-    readonly rules: Rules, readonly fixed: Frame, noSpike: number[], readonly math: Set<number>) {
+    readonly rules: Rules, readonly fixed: Frame, noSpike: number[], readonly math: Set<number>, readonly must: Set<number>) {
     this.idxs = matches.map((m) => m.match_idx)
     this.free = matches.flatMap((m, k) => (m.match_idx in fixed ? [] : [k]))
     this.options = matches.map((m) => (noSpike.includes(m.match_idx) ? [1, 2] : [0, 1, 2]))
@@ -92,6 +93,7 @@ class Search {
     for (let k = 0; k < s.at.length; k++) if (s.at[k] > 0) sizes[s.at[k] - 1]++
     const n: number[] = []
     for (let g = 0; g < GROUPS; g++) { if (sizes[g] > this.rules.max_group) return null; if (sizes[g] > 1) { to[g] = n.length; n.push(sizes[g]) } }
+    if (this.must.size) for (let k = 0; k < s.at.length; k++) if (this.must.has(this.idxs[k]) && (s.at[k] < 1 || to[s.at[k] - 1] < 0)) return null
     let b = 0
     for (let k = 0; k < s.at.length; k++) if (s.at[k] >= 0 || this.sign(k, s.lv).length > 1) this.slot[b++] = s.at[k] > 0 ? to[s.at[k] - 1] : -1
     return chooseRanges(this.fold(s.lv), this.slot, n, n.map((x) => allowedRanges(x, true, false)), this.cap, this.minG)
@@ -107,7 +109,7 @@ class Search {
     for (let t = 0; t < 500; t++) {
       const lv = new Int8Array(13).fill(-1)
       for (const k of this.free) lv[k] = r.choice(this.options[k])
-      if (this.valid(lv)) return { lv, at: Int8Array.from(this.idxs, (_, k) => (this.canGroup(k, lv) ? r.below(GROUPS + 1) : -1)) }
+      if (this.valid(lv)) return { lv, at: Int8Array.from(this.idxs, (_, k) => (this.canGroup(k, lv) ? (this.must.has(this.idxs[k]) ? 1 + r.below(GROUPS) : r.below(GROUPS + 1)) : -1)) }
     }
     return null
   }
@@ -164,6 +166,10 @@ export function generateU(matchesIn: MatchInput[], system: string, pool: Pool, o
   const cap = CAPS[system], rules = structureRules(cap, o.minSpikes, o.maxSpikes ?? MAX_SPIKES[cap])
   const { matches, fixed, halves } = roundHalves(matchesIn, o.fixed)
   const math = new Set((o.fixedMath ?? []).map(Number).filter((i) => halves.includes(i) || (fixed[i] ?? '').length > 1))
+  const must = new Set((o.fixedGroup ?? []).map(Number).filter((i) => !math.has(i) && (halves.includes(i) || (fixed[i] ?? '').length > 1)))
+  const mustNames = `match ${[...must].sort((a, b) => a - b).join(', ')}`
+  if (must.size === 1 && !matches.some((m) => !must.has(m.match_idx) && !math.has(m.match_idx) && (fixed[m.match_idx] ?? '').length !== 1))
+    throw new SystemError(`U på ${mustNames} går inte: en grupp behöver minst två matcher, och alla andra är spikar eller M.`)
   const guarded = startGuards(matches, cap, rules, fixed, halves), noSpike = [...guarded, ...halves]
   const asked = o.minGuarantee === undefined ? MIN_GUARANTEE : o.minGuarantee || null
 
@@ -176,12 +182,13 @@ export function generateU(matchesIn: MatchInput[], system: string, pool: Pool, o
 
   const attempt = (floor: number, g0: number | null): USystem | null => {
     const g = floor ? g0 : null, ceiling = o.ceilingX && floor ? o.ceilingX * floor : null
-    const out = optimiseCustom(matches, pool, fixed, [], cap, { floor, ceiling, minGuarantee: g, rules, noSpike, noGroup: math,
+    const out = optimiseCustom(matches, pool, fixed, [], cap, { floor, ceiling, minGuarantee: g, rules, noSpike, noGroup: math, mustGroup: must,
       undecided: Object.keys(fixed).map(Number).filter((i) => fixed[i].length > 1 && !math.has(i)) })
     const plan = out.fits ? out : out.reason === 'guarantee' ? out.closest : null
-    const greedy = plan && finish(plan.frame, plan.groups, floor, ceiling, g, out.fits)
+    // a group that rules nothing out is tidied away, and with it a guard that had to lie in one
+    const greedy = plan && [...must].every((i) => plan.groups.some((x) => x.n > 1 && x.matches.includes(i))) ? finish(plan.frame, plan.groups, floor, ceiling, g, out.fits) : null
     if (o.search === false) return greedy
-    const search = new Search(matches, pool, cap, floor, ceiling, g, rules, fixed, noSpike, math), r = random(SEARCH.seed + cap + Math.trunc(floor))
+    const search = new Search(matches, pool, cap, floor, ceiling, g, rules, fixed, noSpike, math, must), r = random(SEARCH.seed + cap + Math.trunc(floor))
     const from = greedy && good(greedy) ? search.pointOf(greedy.frame, greedy.groups) : null
     let best: ReturnType<Search['anneal']> | null = null, found = !!from
     for (let run = 0; run < SEARCH.runs; run++) {
@@ -220,6 +227,7 @@ export function generateU(matchesIn: MatchInput[], system: string, pool: Pool, o
     if (got && good(got)) return got
   }
   if (got?.stats.kept) return got
+  if (must.size) throw new SystemError(`Inget ${system}-system går att bygga med U på ${mustNames}. Ta bort U på någon match eller ändra gränserna.`)
   if (floor) throw new SystemError(`Ingen rad som reglerna tillåter beräknas ge ${Math.round(floorCut(floor)).toLocaleString('sv-SE')} kr. Sänk lägsta utdelningen.`)
   throw new SystemError(`Inget ${system}-system ryms på ${cap} rader: omgångens tecken och gränserna för spikar ger för många rader.`)
 }
